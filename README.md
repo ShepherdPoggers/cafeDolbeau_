@@ -17,6 +17,7 @@ Application Django pour gérer les clients, les achats de cafés, les cartes pr�
 - [Migration](docs/migration.md)
 - [ADR](docs/adr)
 - [Utilisation de l'IA](AI-USAGE.md)
+- [Hooks et fichiers protégés](docs/hooks.md)
 
 
 ## Prérequis
@@ -106,6 +107,32 @@ Dans les rapports, la synthèse et le détail des totaux présentent chaque
 succursale sélectionnée séparément, puis le global de la sélection. Les mêmes
 sections sont disponibles dans l’export Excel, y compris pour les succursales
 sans activité.
+
+## Promotions du Devoir 5
+
+Dans l’administration, **Promotions**, une création utilise les étampes communes :
+choisir le nombre d’étampes par achat direct, une période ou un jour hebdomadaire,
+puis un café, plusieurs cafés (propriétaire) ou tout le réseau (propriétaire).
+Une récurrence peut rester sans date de fin. Les dates de début passées sont refusées.
+
+En présence d’une récurrence et d’une période limitée, renseigner explicitement le
+choix pour la période. Les gérants peuvent créer un **Choix local de promotion**
+dans leurs cafés, y compris pour une promotion réseau. Une seule promotion
+s’applique; le choix se fige au premier achat direct dans le café. La page de
+promotion présente son application actuelle dans chaque café accessible.
+Une récurrente remplacée reprend automatiquement après fin ou arrêt de la limitée.
+
+Les nouvelles récompenses restent disponibles après l’arrêt. Les cartes prépayées
+conservent leurs règles habituelles et ne donnent pas de bonus. Les rapports
+présentent les bonus et leur équivalent théorique en cafés; l’export ajoute une
+feuille **Promotions** lorsqu’il existe une activité promotionnelle. Les anciennes
+promotions et leurs soldes conservent leur régime historique.
+Les décisions sont documentées par demande :
+
+- [§2.1 — Promotions configurables](docs/adr/0019-PROMOTIONS_CONFIGURABLES.md)
+- [§2.2 — Fidélité et annulations](docs/adr/0020-FIDELITE_PROMOTIONS.md)
+- [§2.3 — Coût des promotions](docs/adr/0021-COUT_PROMOTIONS.md)
+- [§2.4 — Hors périmètre](docs/adr/0022-PERIMETRE_PROMOTIONS.md)
 
 ## Consulter les soldes V3
 

@@ -1,8 +1,15 @@
 {% if promotion %}
 <section aria-label="Promotion en cours">
     <h2>Promotion #{{ promotion.id }} — {{ promotion.nom }}</h2>
-    <p>{{ promotion.seuil }} cafés achetés pour un gratuit — jusqu’au {{ promotion.fin }} inclus.</p>
+    {% if promotion.bonus %}
+    <p>{{ promotion.etampes_par_achat }} étampes par café acheté directement, dans la fidélité commune.</p>
+    {% if promotion.recurrence %}<p>Chaque {{ promotion.recurrence }}.</p>{% endif %}
+    <p>{% if promotion.fin %}Jusqu’au {{ promotion.fin }} inclus.{% else %}Sans date de fin.{% endif %}</p>
+    <p>Étampes bonus nettes suivies pour ce client : {{ promotion.etampes_bonus }}.</p>
+    {% else %}
+    <p>Régime historique : {{ promotion.seuil }} cafés achetés pour un gratuit — jusqu’au {{ promotion.fin }} inclus.</p>
     <p>Progression : {{ promotion.progression }} / {{ promotion.seuil }}</p>
     <p>Cafés gratuits promotionnels disponibles : {{ promotion.gratuits }}</p>
+    {% endif %}
 </section>
 {% endif %}

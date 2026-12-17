@@ -46,6 +46,17 @@ def verifier_acces_succursale(employe, succursale_id):
         raise PermissionDenied
 
 
+def peut_gerer_promotion(employe, promotion):
+    if est_proprietaire(employe):
+        return True
+    if not employe.is_active or not employe.has_perm(PERMISSION_GERANT):
+        return False
+    if promotion.regime != "bonus" or promotion.reseau:
+        return False
+    ids = list(promotion.succursales.values_list("pk", flat=True))
+    return len(ids) == 1 and succursales_autorisees(employe).filter(pk=ids[0]).exists()
+
+
 def succursale_requise(view):
     @wraps(view)
     def controle(request, *args, succursale_id, **kwargs):

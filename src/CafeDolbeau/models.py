@@ -91,12 +91,32 @@ class Succursale(models.Model):
 
 
 class Promotion(models.Model):
+    class Regime(models.TextChoices):
+        HISTORIQUE = "historique", "Historique : seuil séparé"
+        BONUS = "bonus", "Étampes communes"
+
+    class Frequence(models.TextChoices):
+        PERIODE = "periode", "Période limitée"
+        HEBDOMADAIRE = "hebdomadaire", "Chaque semaine"
+
+    class Priorite(models.TextChoices):
+        LIMITEE = "limitee", "Appliquer la promotion limitée"
+        RECURRENTE = "recurrente", "Conserver la promotion récurrente"
+
     nom = models.CharField(max_length=200)
+    regime = models.CharField(max_length=12, choices=Regime.choices, default=Regime.HISTORIQUE)
+    frequence = models.CharField(max_length=12, choices=Frequence.choices, default=Frequence.PERIODE)
+    etampes_par_achat = models.PositiveIntegerField(default=2, validators=[MinValueValidator(1), MaxValueValidator(2147483647)])
+    jour_semaine = models.PositiveSmallIntegerField(null=True, blank=True, choices=list(enumerate(
+        ("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"))))
+    reseau = models.BooleanField("Tout le réseau, y compris les futures succursales", default=False)
+    priorite_recurrence = models.CharField("Choix en présence d’une récurrence", max_length=10,
+                                         choices=Priorite.choices, blank=True, default="")
     cafes_pour_gratuite = models.PositiveIntegerField(
-        "cafés achetés pour un gratuit", validators=[MinValueValidator(1), MaxValueValidator(2147483647)],
+        "cafés achetés pour un gratuit", default=10, validators=[MinValueValidator(1), MaxValueValidator(2147483647)],
     )
     date_debut = models.DateField("date de début")
-    date_fin = models.DateField("date de fin incluse")
+    date_fin = models.DateField("date de fin incluse", null=True, blank=True)
     succursales = models.ManyToManyField(Succursale, through="PromotionSuccursale", related_name="promotions")
     annulee_le = models.DateTimeField("annulée le", null=True, blank=True, editable=False)
     annulee_par = models.ForeignKey(
@@ -114,6 +134,9 @@ class Promotion(models.Model):
             ), name="promotion_annulation_complete"),
             models.CheckConstraint(condition=models.Q(date_fin__gte=models.F("date_debut")), name="promotion_dates_valides"),
             models.CheckConstraint(condition=models.Q(cafes_pour_gratuite__gte=1, cafes_pour_gratuite__lte=2147483647), name="promotion_seuil_positif"),
+            models.CheckConstraint(condition=models.Q(etampes_par_achat__gte=1, etampes_par_achat__lte=2147483647), name="promotion_etampes_valides"),
+            models.CheckConstraint(condition=(models.Q(frequence="periode", date_fin__isnull=False, jour_semaine__isnull=True)
+                | models.Q(regime="bonus", frequence="hebdomadaire", jour_semaine__isnull=False, jour_semaine__gte=0, jour_semaine__lte=6)), name="promotion_programmation_valide"),
         ]
 
     def __str__(self):
@@ -124,6 +147,20 @@ class Promotion(models.Model):
         if self.date_debut and self.date_fin and self.date_fin < self.date_debut:
             raise ValidationError("La fin doit être postérieure ou égale au début.")
         ancien = Promotion.objects.filter(pk=self.pk).first() if self.pk else None
+        if self.frequence == self.Frequence.PERIODE and (self.date_fin is None or self.jour_semaine is not None):
+            raise ValidationError("Une période limitée exige une fin et aucun jour hebdomadaire.")
+        if self.frequence == self.Frequence.HEBDOMADAIRE and (self.regime != self.Regime.BONUS or self.jour_semaine is None):
+            raise ValidationError("Une récurrence exige un jour de semaine et le régime à étampes.")
+        if self.regime == self.Regime.BONUS and self.date_debut and (
+            ancien is None or self.date_debut != ancien.date_debut
+        ) and self.date_debut < timezone.localdate():
+            raise ValidationError("Une promotion ne peut pas commencer dans le passé.")
+        figes = ("regime", "frequence", "etampes_par_achat", "jour_semaine", "reseau", "priorite_recurrence")
+        if ancien and ancien.regime != self.regime:
+            raise ValidationError("Le régime historique ne peut pas être converti.")
+        if ancien and (ancien.transactions.exists() or ancien.choix_locaux.filter(utilise_le__isnull=False).exists() or ancien.annulee_le):
+            if any(getattr(self, champ) != getattr(ancien, champ) for champ in figes):
+                raise ValidationError("Les paramètres d’une promotion utilisée ou arrêtée sont figés.")
         if ancien and (self.annulee_le, self.annulee_par_id, self.motif_annulation) != (
             ancien.annulee_le, ancien.annulee_par_id, ancien.motif_annulation,
         ):
@@ -133,16 +170,26 @@ class Promotion(models.Model):
             or self.cafes_pour_gratuite != ancien.cafes_pour_gratuite
         ):
             raise ValidationError("Une promotion annulée ne peut pas être reprogrammée ou prolongée.")
-        if ancien and self.date_debut and self.date_fin:
-            if ancien.transactions.exists() and (
+        if ancien and self.date_debut:
+            if (ancien.transactions.exists() or ancien.choix_locaux.filter(utilise_le__isnull=False).exists()) and (
                 self.cafes_pour_gratuite != ancien.cafes_pour_gratuite
-                or self.date_debut != ancien.date_debut or self.date_fin < ancien.date_fin
+                or self.date_debut != ancien.date_debut
+                or (ancien.date_fin is None and self.date_fin is not None)
+                or (ancien.date_fin is not None and self.date_fin is not None and self.date_fin < ancien.date_fin)
             ):
                 raise ValidationError("Une promotion utilisée conserve son seuil et son début ; seule une prolongation est permise.")
-            if self.date_fin > ancien.date_fin and ancien.date_fin < timezone.localdate():
+            if ancien.date_fin and (self.date_fin is None or self.date_fin > ancien.date_fin) and ancien.date_fin < timezone.localdate():
                 raise ValidationError("Une promotion expirée ne peut plus être prolongée.")
-            if self.date_debut and self.date_fin:
-                verifier_periodes_promotion(self, self.succursales.values_list("pk", flat=True))
+            verifier_periodes_promotion(self, self.succursales.values_list("pk", flat=True))
+        elif self.reseau and self.date_debut:
+            verifier_periodes_promotion(self, [])
+
+    def en_cours(self, jour=None):
+        jour = jour or timezone.localdate()
+        return not self.annulee_le and self.date_debut <= jour and (self.date_fin is None or jour <= self.date_fin)
+
+    def est_utilisee(self):
+        return self.transactions.exists() or self.choix_locaux.filter(utilise_le__isnull=False).exists()
 
     def save(self, *args, **kwargs):
         with transaction.atomic():
@@ -155,14 +202,8 @@ class Promotion(models.Model):
 
 
 def verifier_periodes_promotion(promotion, succursales):
-    if promotion.annulee_le:
-        return
-    if PromotionSuccursale.objects.filter(
-        promotion__annulee_le__isnull=True, succursale_id__in=succursales,
-        promotion__date_debut__lte=promotion.date_fin,
-        promotion__date_fin__gte=promotion.date_debut,
-    ).exclude(promotion_id=promotion.pk).exists():
-        raise ValidationError("Une autre promotion est déjà prévue à ces dates dans une succursale choisie.")
+    from .promotions import verifier_planification
+    verifier_planification(promotion, succursales)
 
 
 class PromotionSuccursale(models.Model):
@@ -180,7 +221,7 @@ class PromotionSuccursale(models.Model):
             ancienne = type(self).objects.filter(pk=self.pk).first() if self.pk else None
             if ancienne and (ancienne.promotion_id != self.promotion_id or ancienne.succursale_id != self.succursale_id):
                 raise ValidationError("Retirez l’affectation puis créez-en une nouvelle.")
-            if not ancienne and (self.promotion.annulee_le or self.promotion.transactions.exists()):
+            if not ancienne and (self.promotion.annulee_le or self.promotion.est_utilisee()):
                 raise ValidationError("Les succursales d’une promotion utilisée sont figées.")
             verifier_periodes_promotion(self.promotion, [self.succursale_id])
 
@@ -197,8 +238,59 @@ def proteger_affectation_promotion(sender, instance, **kwargs):
     with transaction.atomic():
         list(Succursale.objects.filter(pk=instance.succursale_id).select_for_update())
         promotion = Promotion.objects.select_for_update().get(pk=instance.promotion_id)
-        if promotion.annulee_le or promotion.transactions.exists():
+        if promotion.annulee_le or promotion.est_utilisee():
             raise ValidationError("Les succursales d’une promotion utilisée sont figées.")
+
+
+class ChoixPromotion(models.Model):
+    """Exception locale au choix de remplacement d’une promotion limitée."""
+    promotion = models.ForeignKey(Promotion, on_delete=models.PROTECT, related_name="choix_locaux")
+    succursale = models.ForeignKey(Succursale, on_delete=models.PROTECT, related_name="choix_promotions")
+    choix = models.CharField(max_length=10, choices=Promotion.Priorite.choices)
+    utilise_le = models.DateTimeField(null=True, blank=True, editable=False)
+    modifie_par = models.ForeignKey(Employe, on_delete=models.PROTECT, null=True, editable=False)
+
+    class Meta:
+        verbose_name = "choix local de promotion"
+        verbose_name_plural = "choix locaux de promotions"
+        constraints = [models.UniqueConstraint(fields=["promotion", "succursale"], name="choix_promotion_local_unique")]
+
+    def __str__(self):
+        return f"{self.succursale} — {self.promotion}"
+
+    def clean(self):
+        super().clean()
+        if not self.promotion_id or not self.succursale_id:
+            return
+        promo = self.promotion
+        if promo.regime != Promotion.Regime.BONUS or promo.frequence != Promotion.Frequence.PERIODE:
+            raise ValidationError("Le choix local concerne une promotion limitée à étampes.")
+        if not promo.reseau and not promo.succursales.filter(pk=self.succursale_id).exists():
+            raise ValidationError("La promotion ne concerne pas cette succursale.")
+        ancien = ChoixPromotion.objects.filter(pk=self.pk).first() if self.pk else None
+        if ancien:
+            if (ancien.promotion_id, ancien.succursale_id) != (self.promotion_id, self.succursale_id):
+                raise ValidationError("Le café et la promotion d’un choix existant sont figés.")
+            if ancien.utilise_le and (ancien.choix != self.choix or ancien.utilise_le != self.utilise_le):
+                raise ValidationError("Ce choix a déjà été utilisé dans ce café.")
+        if promo.annulee_le:
+            raise ValidationError("Cette promotion est arrêtée.")
+
+    def save(self, *args, **kwargs):
+        with transaction.atomic():
+            Succursale.objects.select_for_update().get(pk=self.succursale_id)
+            self.promotion = Promotion.objects.select_for_update().get(pk=self.promotion_id)
+            self.full_clean()
+            return super().save(*args, **kwargs)
+
+
+@receiver(pre_delete, sender=ChoixPromotion)
+def proteger_choix_utilise(sender, instance, **kwargs):
+    with transaction.atomic():
+        Succursale.objects.select_for_update().get(pk=instance.succursale_id)
+        actuel = ChoixPromotion.objects.select_for_update().get(pk=instance.pk)
+        if actuel.utilise_le:
+            raise ValidationError("Un choix utilisé ne peut pas être supprimé.")
 
 
 class AffectationEmployeSuccursale(models.Model):
@@ -280,6 +372,7 @@ class CompteurPromotion(models.Model):
     client = models.ForeignKey(Client, on_delete=models.CASCADE, related_name="compteurs_promotion")
     progression = models.PositiveIntegerField(default=0)
     cafes_gratuits = models.PositiveIntegerField("cafés promotionnels disponibles", default=0)
+    etampes_bonus = models.PositiveIntegerField("étampes bonus nettes", default=0)
 
     class Meta:
         verbose_name = "compteur promotionnel"
@@ -332,6 +425,8 @@ class TransactionCafe(models.Model):
     variation_fidelite = models.IntegerField(null=True, blank=True)
     variation_progression_promotion = models.IntegerField(default=0)
     variation_gratuits_promotion = models.IntegerField(default=0)
+    etampes_bonus = models.PositiveIntegerField(default=0, editable=False)
+    seuil_fidelite_applique = models.PositiveIntegerField(null=True, blank=True, editable=False)
     variation_achetes = models.IntegerField(null=True, blank=True)
     variation_prepayes = models.IntegerField(null=True, blank=True)
     variation_gratuits = models.IntegerField(null=True, blank=True)
@@ -444,7 +539,7 @@ def proteger_promotion_utilisee(sender, instance, **kwargs):
     with transaction.atomic():
         list(Succursale.objects.order_by("pk").select_for_update())
         list(Promotion.objects.filter(pk=instance.pk).select_for_update())
-        if instance.annulee_le or instance.transactions.exists():
+        if instance.annulee_le or instance.est_utilisee():
             raise ValidationError("Une promotion utilisée ou annulée ne peut pas être supprimée.")
 
 
@@ -462,7 +557,7 @@ def valider_liens_promotions(sender, instance, action, reverse, pk_set, **kwargs
         actuelles = set(promotion.succursales.values_list("pk", flat=True))
         concernees = {instance.pk} if reverse else set(pk_set or actuelles)
         modifiees = (concernees - actuelles) if action == "pre_add" else (concernees & actuelles)
-        if modifiees and (promotion.annulee_le or promotion.transactions.exists()):
+        if modifiees and (promotion.annulee_le or promotion.est_utilisee()):
             raise ValidationError("Les succursales d’une promotion utilisée sont figées.")
         if action == "pre_add":
             verifier_periodes_promotion(promotion, concernees)

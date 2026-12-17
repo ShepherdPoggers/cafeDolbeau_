@@ -717,7 +717,8 @@ class FusionMigrationTests(TransactionTestCase):
             ])
             self.assertEqual(list(TransactionCafe.objects.values()), [
                 {**ligne, "succursale_id": 1, "promotion_id": None, "variation_fidelite": ligne["variation_achetes"],
-                 "variation_progression_promotion": 0, "variation_gratuits_promotion": 0} for ligne in transactions
+                 "variation_progression_promotion": 0, "variation_gratuits_promotion": 0,
+                 "etampes_bonus": 0, "seuil_fidelite_applique": None} for ligne in transactions
             ])
             self.assertEqual(str(FusionClient.objects.get(pk=fusions[0]["id"])), "Source actuelle → Destination actuelle")
             connection.check_constraints()
@@ -747,7 +748,8 @@ class FusionMigrationTests(TransactionTestCase):
             self.assertEqual(list(Client.objects.values()), [{**client, "est_actif": client["id"] != -1, "nombre_cafes_fidelite": client["nombre_cafes_achetes"]} for client in clients])
             self.assertEqual(list(TransactionCafe.objects.values()), [
                 {**ligne, "succursale_id": 1, "promotion_id": None, "variation_fidelite": ligne["variation_achetes"],
-                 "variation_progression_promotion": 0, "variation_gratuits_promotion": 0} for ligne in lignes
+                 "variation_progression_promotion": 0, "variation_gratuits_promotion": 0,
+                 "etampes_bonus": 0, "seuil_fidelite_applique": None} for ligne in lignes
             ])
             self.assertEqual(list(AnnulationTransaction.objects.values()), annulations)
             self.assertFalse(FusionClient.objects.exists())

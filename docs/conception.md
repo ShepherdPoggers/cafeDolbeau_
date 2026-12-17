@@ -277,7 +277,7 @@ Ce calcul se fait à l'aide de la méthode `calculer_cafes_gratuits` du modèle
 correspondent à `nombre_cafes_fidelite % seuil_gratuite_actif`.
 
 Le compteur `nombre_cafes_achetes` conserve tous les achats, y compris ceux
-effectués pendant une promotion. Pendant une promotion, ces achats font avancer
+effectués pendant une promotion. Dans le **régime historique**, ces achats font avancer
 le compteur promotionnel et la fidélité habituelle reste inchangée. Par exemple,
 un client ayant 9 achats admissibles qui achète 4 cafés en promotion passe à
 13 achats au total, mais conserve 9 étampes habituelles pour un seuil de 10.
@@ -441,7 +441,37 @@ Cette relation est, entre autres, utile pour empêcher un gérant de consulter o
 La gestion des promotions et de leurs compteurs partagés entre les succursales
 participantes est justifiée dans l’[ADR-0011 — Gestion de la fidélité avec plusieurs succursales](adr/0011-PROMOTIONS.md).
 
-Le programme de fidélité reste semblable à celui des versions précédentes, à l'exception de l'ajout d'une nouvelle catégorie : les **promotions**. Les promotions remplace le programme standard pendant toute sa durée de vie. Elles sont attribuées directement aux succursales participantes. Les promotions fonctionnent à l'aide des trois modèles suivants : `Promotion`, `PromotionSuccursale` et `CompteurPromotion`.
+Le Devoir 5 ajoute les promotions à **étampes communes**, documentées dans
+les ADR [0019 — configuration](adr/0019-PROMOTIONS_CONFIGURABLES.md),
+[0020 — fidélité](adr/0020-FIDELITE_PROMOTIONS.md),
+[0021 — coût](adr/0021-COUT_PROMOTIONS.md) et
+[0022 — périmètre](adr/0022-PERIMETRE_PROMOTIONS.md), un par demande du devoir.
+L’ADR-0018 est conservé comme synthèse initiale, précisée par ces quatre ADR.
+Les créations dans l’administration
+utilisent ce régime : N étampes par achat direct, dont N − 1 bonus, dans le
+compteur commun `nombre_cafes_fidelite`. Une promotion est limitée ou hebdomadaire,
+avec fin facultative pour la récurrence. La portée réseau inclut les futures
+succursales; une sélection de cafés utilise toujours `PromotionSuccursale`.
+
+Il n’y a aucun cumul. Une limitée peut remplacer une récurrente selon son choix
+explicite `priorite_recurrence`, éventuellement remplacé par un `ChoixPromotion`
+local. Le choix est figé au premier achat direct dans le café pendant la période.
+Après fin ou arrêt de la limitée, la récurrence reprend automatiquement. Si la
+récurrente est retenue, la limitée reste inactive pendant toute sa période. Les
+gérants peuvent gérer les nouvelles promotions locales et les choix de leurs
+cafés, sans modifier les promotions réseau.
+
+Le champ `etampes_bonus` de `CompteurPromotion` suit les bonus nets des nouvelles
+promotions. Les transactions conservent la promotion unique, les bonus et le
+`seuil_fidelite_applique`. Les récompenses font partie de la réserve commune et
+restent utilisables après la fin de la promotion. Les rapports et exports
+présentent les bonus accordés/annulés/nets et leur équivalent théorique en cafés,
+calculé avec les seuils enregistrés, indépendamment du filtre des types de cafés.
+
+**Compatibilité :** les paragraphes suivants décrivent les promotions du régime
+historique, conservées sans conversion. Elles remplacent la fidélité normale par
+leur seuil propre pendant leur validité et utilisent les trois modèles
+`Promotion`, `PromotionSuccursale` et `CompteurPromotion`.
 
 Le modèle `Promotion` est constitué des attributs suivants :
 
@@ -471,7 +501,9 @@ Chaque promotion a son propre compteur, indépendant du compteur de base des caf
 - **progression** : Nombre de café accumulés pour la promotion
 
 
-De cette manière, un même client peut profiter de la même promotion dans les différentes succursales participantes et de plusieurs promotions en même temps.
+De cette manière, un même client retrouve son compteur dans les différentes
+succursales participantes. Ses anciens compteurs restent consultables, mais une
+seule promotion s’applique à un achat dans une succursale donnée.
 
 #### Les rapports
 

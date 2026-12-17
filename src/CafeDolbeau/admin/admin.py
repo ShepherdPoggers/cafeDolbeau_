@@ -361,7 +361,7 @@ class TransactionCafeAdmin(admin.ModelAdmin):
     list_display = ("id", "client", "succursale", "promotion", "type_transaction", "quantite", "employe", "date_creation", "est_annulee", "lien_annuler")
     list_filter = ("promotion", StatutAnnulationFilter, ("succursale", admin.RelatedOnlyFieldListFilter), "client", "employe", "type_transaction", "date_creation")
     search_fields = ("client__nom_complet", "client__telephone", "client__courriel", "employe__username")
-    readonly_fields = ("client", "client_origine_id", "succursale", "type_transaction", "quantite", "employe", "date_creation", "operation_id", "promotion", "variation_fidelite", "variation_progression_promotion", "variation_gratuits_promotion", "variation_achetes", "variation_prepayes", "variation_gratuits", "est_annulee", "lien_annuler")
+    readonly_fields = ("client", "client_origine_id", "succursale", "type_transaction", "quantite", "employe", "date_creation", "operation_id", "promotion", "variation_fidelite", "etampes_bonus", "seuil_fidelite_applique", "variation_progression_promotion", "variation_gratuits_promotion", "variation_achetes", "variation_prepayes", "variation_gratuits", "est_annulee", "lien_annuler")
     fields = readonly_fields
     actions = None
     inlines = (AnnulationInline,)

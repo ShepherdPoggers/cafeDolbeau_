@@ -13,7 +13,7 @@ from .permissions import PERMISSION_BASE, PERMISSION_GERANT, peut_intervenir_tra
 
 from .promotions import (
     effets_annulation_promotion, fusionner_compteurs, instantane_promotions,
-    promotion_courante, restaurer_compteurs,
+    promotion_courante, restaurer_compteurs, figer_choix_promotion,
 )
 
 
@@ -248,10 +248,12 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
         if not client_actuel.est_actif:
             raise ValidationError("Ce client a été fusionné. Ouvrez la fiche du client conservé.")
         promotion = promotion_courante(succursale_id, verrouiller=True)
+        historique = promotion is not None and promotion.regime == promotion.Regime.HISTORIQUE
         compteur_promo = None
         if promotion and type_transaction != TransactionCafe.Type.PREPAYE:
             compteur_promo, _ = CompteurPromotion.objects.get_or_create(client=client_actuel, promotion=promotion)
         operation = uuid4()
+        seuil_applique = ParametresCafe.charger().seuil_gratuite_actif
         # Type, quantité, effets habituels, progression fidélité, progression promo, gratuits promo.
         if type_transaction == TransactionCafe.Type.PREPAYE:
             if quantite > 2147483647 // 11:
@@ -259,21 +261,27 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
             lignes = [(TransactionCafe.Type.PREPAYE, quantite * 10, (0, quantite * 10, quantite), 0, 0, 0)]
         else:
             utilise = type_transaction == TransactionCafe.Type.UTILISE
-            promo_utilises = min(compteur_promo.cafes_gratuits, quantite) if utilise and compteur_promo else 0
+            promo_utilises = min(compteur_promo.cafes_gratuits, quantite) if utilise and compteur_promo and historique else 0
             gratuits_utilises = min(client_actuel.nombre_cafes_gratuits, quantite - promo_utilises) if utilise else 0
             prepayes_utilises = min(client_actuel.nombre_cafes_prepayes, quantite - promo_utilises - gratuits_utilises) if utilise else 0
             achetes = quantite - promo_utilises - gratuits_utilises - prepayes_utilises
-            if promotion:
+            etampes = achetes * (promotion.etampes_par_achat if promotion and not historique else 1)
+            if etampes > 2147483647:
+                raise ValidationError("L’opération dépasse la limite des étampes.")
+            if achetes:
+                figer_choix_promotion(succursale_id)
+            if historique:
                 gratuits = (compteur_promo.progression + achetes) // promotion.cafes_pour_gratuite
                 progression = achetes - gratuits * promotion.cafes_pour_gratuite
             else:
-                gratuits = ParametresCafe.charger().calculer_cafes_gratuits(client_actuel.nombre_cafes_fidelite, achetes)
+                gratuits = ((client_actuel.nombre_cafes_fidelite + etampes) // seuil_applique
+                            - client_actuel.nombre_cafes_fidelite // seuil_applique)
                 progression = 0
             lignes = [
                 (TransactionCafe.Type.UTILISE, prepayes_utilises + gratuits_utilises, (0, -prepayes_utilises, -gratuits_utilises), 0, 0, 0),
                 (TransactionCafe.Type.UTILISE, promo_utilises, (0, 0, 0), 0, 0, -promo_utilises),
-                (TransactionCafe.Type.ACHAT, achetes, (achetes, 0, 0), 0 if promotion else achetes, progression, 0),
-                (TransactionCafe.Type.GRATUIT, gratuits, (0, 0, 0 if promotion else gratuits), 0, 0, gratuits if promotion else 0),
+                (TransactionCafe.Type.ACHAT, achetes, (achetes, 0, 0), 0 if historique else etampes, progression, 0),
+                (TransactionCafe.Type.GRATUIT, gratuits, (0, 0, 0 if historique else gratuits), 0, 0, gratuits if historique else 0),
             ]
         resultats = []
         for type_cafe, nombre, effets, fidelite, progression, gratuits_promo in lignes:
@@ -284,6 +292,10 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
                     promotion=promotion if type_transaction != TransactionCafe.Type.PREPAYE else None,
                     variation_fidelite=fidelite, variation_progression_promotion=progression,
                     variation_gratuits_promotion=gratuits_promo,
+                    etampes_bonus=(nombre * (promotion.etampes_par_achat - 1)
+                        if promotion and not historique and type_cafe == TransactionCafe.Type.ACHAT else 0),
+                    seuil_fidelite_applique=(seuil_applique
+                        if promotion and not historique and type_cafe == TransactionCafe.Type.ACHAT else None),
                     type_transaction=type_cafe, quantite=nombre,
                     **dict(zip((champ for _, champ, _ in COMPTEURS), effets)),
                 )
@@ -301,7 +313,8 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
         if compteur_promo:
             compteur_promo.progression += sum(ligne.variation_progression_promotion for ligne in resultats)
             compteur_promo.cafes_gratuits += sum(ligne.variation_gratuits_promotion for ligne in resultats)
-            if not 0 <= compteur_promo.cafes_gratuits <= 2147483647:
+            compteur_promo.etampes_bonus += sum(ligne.etampes_bonus for ligne in resultats)
+            if not 0 <= compteur_promo.cafes_gratuits <= 2147483647 or compteur_promo.etampes_bonus > 2147483647:
                 raise ValidationError("L’opération dépasse la limite des cafés promotionnels.")
             compteur_promo.full_clean()
             compteur_promo.save()
@@ -421,6 +434,14 @@ def annuler_operation(transaction_id, employe, details_anciennes=None, *, succur
         for ligne in lignes:
             AnnulationTransaction.objects.create(transaction=ligne, employe=acteur, date_annulation=date)
         if client.pk != Client.ID_SUPPRIME:
+            bonus_par_promotion = {}
+            for ligne in lignes:
+                if ligne.etampes_bonus:
+                    bonus_par_promotion[ligne.promotion_id] = bonus_par_promotion.get(ligne.promotion_id, 0) + ligne.etampes_bonus
+            for promotion_id, bonus in bonus_par_promotion.items():
+                compteur = CompteurPromotion.objects.get(client=client, promotion_id=promotion_id)
+                compteur.etampes_bonus = max(0, compteur.etampes_bonus - bonus)
+                compteur.save(update_fields=["etampes_bonus"])
             for compteur, progression, gratuits in effets_annulation_promotion(client, lignes):
                 compteur.progression, compteur.cafes_gratuits = progression, gratuits
                 compteur.save(update_fields=["progression", "cafes_gratuits"])

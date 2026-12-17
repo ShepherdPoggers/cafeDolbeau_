@@ -1,0 +1,1215 @@
+diff --git a/src/CafeDolbeau/admin/admin.py b/src/CafeDolbeau/admin/admin.py
+index 140240f..3f1357f 100644
+--- a/src/CafeDolbeau/admin/admin.py
++++ b/src/CafeDolbeau/admin/admin.py
+@@ -364 +364 @@ class TransactionCafeAdmin(admin.ModelAdmin):
+-    readonly_fields = ("client", "client_origine_id", "succursale", "type_transaction", "quantite", "employe", "date_creation", "operation_id", "promotion", "variation_fidelite", "variation_progression_promotion", "variation_gratuits_promotion", "variation_achetes", "variation_prepayes", "variation_gratuits", "est_annulee", "lien_annuler")
++    readonly_fields = ("client", "client_origine_id", "succursale", "type_transaction", "quantite", "employe", "date_creation", "operation_id", "promotion", "variation_fidelite", "etampes_bonus", "seuil_fidelite_applique", "variation_progression_promotion", "variation_gratuits_promotion", "variation_achetes", "variation_prepayes", "variation_gratuits", "est_annulee", "lien_annuler")
+diff --git a/src/CafeDolbeau/admin/admin_promotions.py b/src/CafeDolbeau/admin/admin_promotions.py
+index 1eee6f9..035c5fc 100644
+--- a/src/CafeDolbeau/admin/admin_promotions.py
++++ b/src/CafeDolbeau/admin/admin_promotions.py
+@@ -4,0 +5 @@ from django.db import transaction
++from django.db.models import Q
+@@ -13,3 +14,3 @@ from django.views.decorators.http import require_http_methods
+-from ..models import CompteurPromotion, Employe, Promotion, PromotionSuccursale, Succursale, verifier_periodes_promotion
+-from ..permissions import est_proprietaire
+-from ..promotions import annuler_promotion
++from ..models import ChoixPromotion, CompteurPromotion, Employe, Promotion, PromotionSuccursale, Succursale, verifier_periodes_promotion
++from ..permissions import est_proprietaire, peut_gerer_promotion, succursales_autorisees, PERMISSION_GERANT
++from ..promotions import annuler_promotion, enregistrer_choix, promotion_courante
+@@ -20 +21 @@ def verifier_affectations(promotion, identifiants):
+-    if promotion.pk and (promotion.annulee_le or promotion.transactions.exists()):
++    if promotion.pk and (promotion.annulee_le or promotion.est_utilisee()):
+@@ -27 +28 @@ class PromotionForm(forms.ModelForm):
+-    succursales = forms.ModelMultipleChoiceField(queryset=Succursale.objects.all(), widget=forms.CheckboxSelectMultiple)
++    succursales = forms.ModelMultipleChoiceField(queryset=Succursale.objects.all(), required=False, widget=forms.CheckboxSelectMultiple)
+@@ -31 +32,2 @@ class PromotionForm(forms.ModelForm):
+-        fields = ("nom", "cafes_pour_gratuite", "date_debut", "date_fin", "succursales")
++        fields = ("nom", "etampes_par_achat", "frequence", "jour_semaine", "date_debut", "date_fin",
++                  "reseau", "succursales", "priorite_recurrence", "cafes_pour_gratuite")
+@@ -34 +36 @@ class PromotionForm(forms.ModelForm):
+-    def __init__(self, *args, **kwargs):
++    def __init__(self, *args, employe=None, **kwargs):
+@@ -36 +38,11 @@ class PromotionForm(forms.ModelForm):
+-        if self.instance.pk:
++        self.employe = employe
++        if not self.instance.pk:
++            self.instance.regime = Promotion.Regime.BONUS
++        if employe and "succursales" in self.fields:
++            self.fields["succursales"].queryset = succursales_autorisees(employe)
++        if self.instance.regime == Promotion.Regime.HISTORIQUE:
++            for champ in ("etampes_par_achat", "frequence", "jour_semaine", "reseau", "priorite_recurrence"):
++                self.fields.pop(champ, None)
++        else:
++            self.fields.pop("cafes_pour_gratuite", None)
++        if self.instance.pk and "succursales" in self.fields:
+@@ -41 +53,10 @@ class PromotionForm(forms.ModelForm):
+-        if all(donnees.get(champ) is not None for champ in ("date_debut", "date_fin", "succursales")):
++        ids = donnees.get("succursales")
++        if ids is not None:
++            if not donnees.get("reseau") and not ids.exists():
++                self.add_error("succursales", "Choisissez au moins une succursale ou tout le réseau.")
++            if donnees.get("reseau") and ids.exists():
++                self.add_error("succursales", "Pour le réseau, ne sélectionnez pas de succursales individuelles.")
++            if self.employe and not est_proprietaire(self.employe):
++                if donnees.get("reseau") or ids.count() != 1:
++                    raise ValidationError("Un gérant gère une promotion locale dans un seul café autorisé.")
++        if donnees.get("date_debut") and ids is not None:
+@@ -45,3 +66,6 @@ class PromotionForm(forms.ModelForm):
+-                                      cafes_pour_gratuite=donnees.get("cafes_pour_gratuite"),
+-                                      date_debut=donnees["date_debut"], date_fin=donnees["date_fin"])
+-                verifier_affectations(promotion, donnees["succursales"].values_list("pk", flat=True))
++                                      cafes_pour_gratuite=donnees.get("cafes_pour_gratuite", self.instance.cafes_pour_gratuite),
++                                      regime=self.instance.regime, frequence=donnees.get("frequence", self.instance.frequence),
++                                      jour_semaine=donnees.get("jour_semaine"), reseau=donnees.get("reseau", False),
++                                      priorite_recurrence=donnees.get("priorite_recurrence", ""),
++                                      date_debut=donnees["date_debut"], date_fin=donnees.get("date_fin"))
++                verifier_affectations(promotion, ids.values_list("pk", flat=True))
+@@ -66 +90,11 @@ class AnnulationPromotionForm(forms.Form):
+-class AdministrationProprietaire(admin.ModelAdmin):
++class ConflitsDePlanification:
++    def changeform_view(self, request, object_id=None, form_url="", extra_context=None):
++        try:
++            return super().changeform_view(request, object_id, form_url, extra_context)
++        except ValidationError as erreur:
++            # La transaction du ModelAdmin a déjà été annulée : aucun enregistrement partiel.
++            self.message_user(request, "La planification a changé : " + " ".join(erreur.messages), messages.ERROR)
++            return redirect(request.path)
++
++
++class AdministrationProprietaire(ConflitsDePlanification, admin.ModelAdmin):
+@@ -88,2 +122,2 @@ class PromotionAdmin(AdministrationProprietaire):
+-    list_display = ("id", "nom", "cafes_pour_gratuite", "date_debut", "date_fin", "annulee_le", "lien_annuler")
+-    list_filter = ("annulee_le", "succursales", "date_debut", "date_fin")
++    list_display = ("id", "nom", "regime", "frequence", "etampes_par_achat", "reseau", "date_debut", "date_fin", "etat", "lien_annuler")
++    list_filter = ("regime", "frequence", "annulee_le", "date_debut", "date_fin")
+@@ -92,0 +127,37 @@ class PromotionAdmin(AdministrationProprietaire):
++    def get_fields(self, request, obj=None):
++        communs = ("nom", "date_debut", "date_fin", "succursales")
++        if obj and obj.regime == Promotion.Regime.HISTORIQUE:
++            return (*communs, "cafes_pour_gratuite", *self.readonly_fields)
++        return (*communs, "etampes_par_achat", "frequence", "jour_semaine", "reseau",
++                "priorite_recurrence", *self.readonly_fields)
++
++    def has_module_permission(self, request):
++        return request.user.is_active and request.user.has_perm(PERMISSION_GERANT)
++
++    def get_queryset(self, request):
++        qs = super().get_queryset(request)
++        if est_proprietaire(request.user):
++            return qs
++        return qs.filter(regime=Promotion.Regime.BONUS).filter(
++            Q(reseau=True) | Q(succursales__in=succursales_autorisees(request.user))).distinct()
++
++    def has_change_permission(self, request, obj=None):
++        return self.has_module_permission(request) and (obj is None or peut_gerer_promotion(request.user, obj))
++
++    def get_form(self, request, obj=None, **kwargs):
++        base = super().get_form(request, obj, **kwargs)
++        class FormulaireActeur(base):
++            def __init__(self, *args, **kw):
++                super().__init__(*args, employe=request.user, **kw)
++        return FormulaireActeur
++
++    @admin.display(description="État")
++    def etat(self, obj):
++        if obj.annulee_le:
++            return "Arrêtée définitivement"
++        if not obj.en_cours():
++            return "Prévue" if obj.date_debut > timezone.localdate() else "Terminée"
++        if obj.frequence == Promotion.Frequence.HEBDOMADAIRE:
++            return f"Récurrente — {obj.get_jour_semaine_display()} (remplacement local possible)"
++        return "Période en cours"
++
+@@ -101 +172 @@ class PromotionAdmin(AdministrationProprietaire):
+-        if obj.date_debut <= timezone.localdate() <= obj.date_fin:
++        if obj.en_cours():
+@@ -109 +180 @@ class PromotionAdmin(AdministrationProprietaire):
+-        if objet and not objet.annulee_le and objet.date_debut <= timezone.localdate() <= objet.date_fin:
++        if objet and objet.en_cours() and peut_gerer_promotion(request.user, objet):
+@@ -110,0 +182,18 @@ class PromotionAdmin(AdministrationProprietaire):
++        if objet:
++            cafes = succursales_autorisees(request.user)
++            if not objet.reseau:
++                cafes = cafes.filter(pk__in=objet.succursales.values_list("pk", flat=True))
++            applications = []
++            for cafe in cafes:
++                actuelle = promotion_courante(cafe.pk)
++                etat = self.etat(objet)
++                if objet.en_cours():
++                    if actuelle and actuelle.pk == objet.pk:
++                        etat = "Appliquée"
++                    elif objet.frequence == Promotion.Frequence.PERIODE:
++                        etat = "Non retenue pendant cette période"
++                    elif objet.jour_semaine == timezone.localdate().weekday():
++                        etat = "Suspendue temporairement"
++                applications.append((cafe, etat))
++            contexte["applications_locales"] = applications
++            contexte["choix_local_url"] = reverse("admin:CafeDolbeau_choixpromotion_changelist")
+@@ -115,2 +203,0 @@ class PromotionAdmin(AdministrationProprietaire):
+-        if not est_proprietaire(request.user):
+-            raise PermissionDenied
+@@ -117,0 +205,2 @@ class PromotionAdmin(AdministrationProprietaire):
++        if not peut_gerer_promotion(request.user, promotion):
++            raise PermissionDenied
+@@ -130 +219 @@ class PromotionAdmin(AdministrationProprietaire):
+-            "annulation_possible": not promotion.annulee_le and promotion.date_debut <= timezone.localdate() <= promotion.date_fin,
++            "annulation_possible": promotion.en_cours(),
+@@ -135,0 +225 @@ class PromotionAdmin(AdministrationProprietaire):
++        list(Succursale.objects.order_by("pk").select_for_update())
+@@ -137 +227,6 @@ class PromotionAdmin(AdministrationProprietaire):
+-            raise PermissionDenied
++            ids = set(form.cleaned_data["succursales"].values_list("pk", flat=True))
++            if (not acteur.is_active or not acteur.has_perm(PERMISSION_GERANT) or obj.reseau
++                or obj.regime != Promotion.Regime.BONUS or len(ids) != 1
++                or not ids.issubset(set(succursales_autorisees(acteur).values_list("pk", flat=True)))
++                or (change and not peut_gerer_promotion(acteur, Promotion.objects.get(pk=obj.pk)))):
++                raise PermissionDenied
+@@ -141 +236 @@ class PromotionAdmin(AdministrationProprietaire):
+-        return self.has_module_permission(request) and (obj is None or (not obj.annulee_le and not obj.transactions.exists()))
++        return est_proprietaire(request.user) and (obj is None or (not obj.annulee_le and not obj.est_utilisee()))
+@@ -146 +241 @@ class CompteurPromotionAdmin(AdministrationProprietaire):
+-    list_display = ("client", "promotion", "progression", "cafes_gratuits")
++    list_display = ("client", "promotion", "progression", "cafes_gratuits", "etampes_bonus")
+@@ -149 +244 @@ class CompteurPromotionAdmin(AdministrationProprietaire):
+-    readonly_fields = ("client", "promotion", "progression", "cafes_gratuits")
++    readonly_fields = ("client", "promotion", "progression", "cafes_gratuits", "etampes_bonus")
+@@ -156,0 +252,40 @@ class CompteurPromotionAdmin(AdministrationProprietaire):
++
++
++@admin.register(ChoixPromotion)
++class ChoixPromotionAdmin(ConflitsDePlanification, admin.ModelAdmin):
++    fields = ("promotion", "succursale", "choix", "utilise_le", "modifie_par")
++    readonly_fields = ("utilise_le", "modifie_par")
++    list_display = ("promotion", "succursale", "choix", "utilise_le", "modifie_par")
++    actions = None
++
++    def has_module_permission(self, request):
++        return request.user.is_active and request.user.has_perm(PERMISSION_GERANT)
++
++    def has_view_permission(self, request, obj=None):
++        return self.has_module_permission(request)
++
++    def has_add_permission(self, request):
++        return self.has_module_permission(request)
++
++    def has_change_permission(self, request, obj=None):
++        return self.has_module_permission(request) and (obj is None or obj.utilise_le is None)
++
++    def has_delete_permission(self, request, obj=None):
++        return False
++
++    def get_queryset(self, request):
++        return super().get_queryset(request).filter(succursale__in=succursales_autorisees(request.user))
++
++    def formfield_for_foreignkey(self, db_field, request, **kwargs):
++        accessibles = succursales_autorisees(request.user)
++        if db_field.name == "succursale":
++            kwargs["queryset"] = accessibles
++        elif db_field.name == "promotion":
++            kwargs["queryset"] = Promotion.objects.filter(regime=Promotion.Regime.BONUS,
++                frequence=Promotion.Frequence.PERIODE, annulee_le__isnull=True).filter(
++                    Q(reseau=True) | Q(succursales__in=accessibles)).distinct()
++        return super().formfield_for_foreignkey(db_field, request, **kwargs)
++
++    def save_model(self, request, obj, form, change):
++        resultat = enregistrer_choix(obj.promotion_id, obj.succursale_id, obj.choix, employe=request.user)
++        obj.pk, obj.modifie_par = resultat.pk, resultat.modifie_par
+diff --git a/src/CafeDolbeau/models.py b/src/CafeDolbeau/models.py
+index be05846..533cebe 100644
+--- a/src/CafeDolbeau/models.py
++++ b/src/CafeDolbeau/models.py
+@@ -93,0 +94,12 @@ class Promotion(models.Model):
++    class Regime(models.TextChoices):
++        HISTORIQUE = "historique", "Historique : seuil séparé"
++        BONUS = "bonus", "Étampes communes"
++
++    class Frequence(models.TextChoices):
++        PERIODE = "periode", "Période limitée"
++        HEBDOMADAIRE = "hebdomadaire", "Chaque semaine"
++
++    class Priorite(models.TextChoices):
++        LIMITEE = "limitee", "Appliquer la promotion limitée"
++        RECURRENTE = "recurrente", "Conserver la promotion récurrente"
++
+@@ -94,0 +107,8 @@ class Promotion(models.Model):
++    regime = models.CharField(max_length=12, choices=Regime.choices, default=Regime.HISTORIQUE)
++    frequence = models.CharField(max_length=12, choices=Frequence.choices, default=Frequence.PERIODE)
++    etampes_par_achat = models.PositiveIntegerField(default=2, validators=[MinValueValidator(1), MaxValueValidator(2147483647)])
++    jour_semaine = models.PositiveSmallIntegerField(null=True, blank=True, choices=list(enumerate(
++        ("Lundi", "Mardi", "Mercredi", "Jeudi", "Vendredi", "Samedi", "Dimanche"))))
++    reseau = models.BooleanField("Tout le réseau, y compris les futures succursales", default=False)
++    priorite_recurrence = models.CharField("Choix en présence d’une récurrence", max_length=10,
++                                         choices=Priorite.choices, blank=True, default="")
+@@ -96 +116 @@ class Promotion(models.Model):
+-        "cafés achetés pour un gratuit", validators=[MinValueValidator(1), MaxValueValidator(2147483647)],
++        "cafés achetés pour un gratuit", default=10, validators=[MinValueValidator(1), MaxValueValidator(2147483647)],
+@@ -99 +119 @@ class Promotion(models.Model):
+-    date_fin = models.DateField("date de fin incluse")
++    date_fin = models.DateField("date de fin incluse", null=True, blank=True)
+@@ -116,0 +137,3 @@ class Promotion(models.Model):
++            models.CheckConstraint(condition=models.Q(etampes_par_achat__gte=1, etampes_par_achat__lte=2147483647), name="promotion_etampes_valides"),
++            models.CheckConstraint(condition=(models.Q(frequence="periode", date_fin__isnull=False, jour_semaine__isnull=True)
++                | models.Q(regime="bonus", frequence="hebdomadaire", jour_semaine__isnull=False, jour_semaine__gte=0, jour_semaine__lte=6)), name="promotion_programmation_valide"),
+@@ -126,0 +150,14 @@ class Promotion(models.Model):
++        if self.frequence == self.Frequence.PERIODE and (self.date_fin is None or self.jour_semaine is not None):
++            raise ValidationError("Une période limitée exige une fin et aucun jour hebdomadaire.")
++        if self.frequence == self.Frequence.HEBDOMADAIRE and (self.regime != self.Regime.BONUS or self.jour_semaine is None):
++            raise ValidationError("Une récurrence exige un jour de semaine et le régime à étampes.")
++        if self.regime == self.Regime.BONUS and self.date_debut and (
++            ancien is None or self.date_debut != ancien.date_debut
++        ) and self.date_debut < timezone.localdate():
++            raise ValidationError("Une promotion ne peut pas commencer dans le passé.")
++        figes = ("regime", "frequence", "etampes_par_achat", "jour_semaine", "reseau", "priorite_recurrence")
++        if ancien and ancien.regime != self.regime:
++            raise ValidationError("Le régime historique ne peut pas être converti.")
++        if ancien and (ancien.transactions.exists() or ancien.choix_locaux.filter(utilise_le__isnull=False).exists() or ancien.annulee_le):
++            if any(getattr(self, champ) != getattr(ancien, champ) for champ in figes):
++                raise ValidationError("Les paramètres d’une promotion utilisée ou arrêtée sont figés.")
+@@ -136,2 +173,2 @@ class Promotion(models.Model):
+-        if ancien and self.date_debut and self.date_fin:
+-            if ancien.transactions.exists() and (
++        if ancien and self.date_debut:
++            if (ancien.transactions.exists() or ancien.choix_locaux.filter(utilise_le__isnull=False).exists()) and (
+@@ -139 +176,3 @@ class Promotion(models.Model):
+-                or self.date_debut != ancien.date_debut or self.date_fin < ancien.date_fin
++                or self.date_debut != ancien.date_debut
++                or (ancien.date_fin is None and self.date_fin is not None)
++                or (ancien.date_fin is not None and self.date_fin is not None and self.date_fin < ancien.date_fin)
+@@ -142 +181 @@ class Promotion(models.Model):
+-            if self.date_fin > ancien.date_fin and ancien.date_fin < timezone.localdate():
++            if ancien.date_fin and (self.date_fin is None or self.date_fin > ancien.date_fin) and ancien.date_fin < timezone.localdate():
+@@ -144,2 +183,10 @@ class Promotion(models.Model):
+-            if self.date_debut and self.date_fin:
+-                verifier_periodes_promotion(self, self.succursales.values_list("pk", flat=True))
++            verifier_periodes_promotion(self, self.succursales.values_list("pk", flat=True))
++        elif self.reseau and self.date_debut:
++            verifier_periodes_promotion(self, [])
++
++    def en_cours(self, jour=None):
++        jour = jour or timezone.localdate()
++        return not self.annulee_le and self.date_debut <= jour and (self.date_fin is None or jour <= self.date_fin)
++
++    def est_utilisee(self):
++        return self.transactions.exists() or self.choix_locaux.filter(utilise_le__isnull=False).exists()
+@@ -158,8 +205,2 @@ def verifier_periodes_promotion(promotion, succursales):
+-    if promotion.annulee_le:
+-        return
+-    if PromotionSuccursale.objects.filter(
+-        promotion__annulee_le__isnull=True, succursale_id__in=succursales,
+-        promotion__date_debut__lte=promotion.date_fin,
+-        promotion__date_fin__gte=promotion.date_debut,
+-    ).exclude(promotion_id=promotion.pk).exists():
+-        raise ValidationError("Une autre promotion est déjà prévue à ces dates dans une succursale choisie.")
++    from .promotions import verifier_planification
++    verifier_planification(promotion, succursales)
+@@ -183 +224 @@ class PromotionSuccursale(models.Model):
+-            if not ancienne and (self.promotion.annulee_le or self.promotion.transactions.exists()):
++            if not ancienne and (self.promotion.annulee_le or self.promotion.est_utilisee()):
+@@ -200 +241 @@ def proteger_affectation_promotion(sender, instance, **kwargs):
+-        if promotion.annulee_le or promotion.transactions.exists():
++        if promotion.annulee_le or promotion.est_utilisee():
+@@ -203,0 +245,51 @@ def proteger_affectation_promotion(sender, instance, **kwargs):
++class ChoixPromotion(models.Model):
++    """Exception locale au choix de remplacement d’une promotion limitée."""
++    promotion = models.ForeignKey(Promotion, on_delete=models.PROTECT, related_name="choix_locaux")
++    succursale = models.ForeignKey(Succursale, on_delete=models.PROTECT, related_name="choix_promotions")
++    choix = models.CharField(max_length=10, choices=Promotion.Priorite.choices)
++    utilise_le = models.DateTimeField(null=True, blank=True, editable=False)
++    modifie_par = models.ForeignKey(Employe, on_delete=models.PROTECT, null=True, editable=False)
++
++    class Meta:
++        verbose_name = "choix local de promotion"
++        verbose_name_plural = "choix locaux de promotions"
++        constraints = [models.UniqueConstraint(fields=["promotion", "succursale"], name="choix_promotion_local_unique")]
++
++    def __str__(self):
++        return f"{self.succursale} — {self.promotion}"
++
++    def clean(self):
++        super().clean()
++        if not self.promotion_id or not self.succursale_id:
++            return
++        promo = self.promotion
++        if promo.regime != Promotion.Regime.BONUS or promo.frequence != Promotion.Frequence.PERIODE:
++            raise ValidationError("Le choix local concerne une promotion limitée à étampes.")
++        if not promo.reseau and not promo.succursales.filter(pk=self.succursale_id).exists():
++            raise ValidationError("La promotion ne concerne pas cette succursale.")
++        ancien = ChoixPromotion.objects.filter(pk=self.pk).first() if self.pk else None
++        if ancien:
++            if (ancien.promotion_id, ancien.succursale_id) != (self.promotion_id, self.succursale_id):
++                raise ValidationError("Le café et la promotion d’un choix existant sont figés.")
++            if ancien.utilise_le and (ancien.choix != self.choix or ancien.utilise_le != self.utilise_le):
++                raise ValidationError("Ce choix a déjà été utilisé dans ce café.")
++        if promo.annulee_le:
++            raise ValidationError("Cette promotion est arrêtée.")
++
++    def save(self, *args, **kwargs):
++        with transaction.atomic():
++            Succursale.objects.select_for_update().get(pk=self.succursale_id)
++            self.promotion = Promotion.objects.select_for_update().get(pk=self.promotion_id)
++            self.full_clean()
++            return super().save(*args, **kwargs)
++
++
++@receiver(pre_delete, sender=ChoixPromotion)
++def proteger_choix_utilise(sender, instance, **kwargs):
++    with transaction.atomic():
++        Succursale.objects.select_for_update().get(pk=instance.succursale_id)
++        actuel = ChoixPromotion.objects.select_for_update().get(pk=instance.pk)
++        if actuel.utilise_le:
++            raise ValidationError("Un choix utilisé ne peut pas être supprimé.")
++
++
+@@ -282,0 +375 @@ class CompteurPromotion(models.Model):
++    etampes_bonus = models.PositiveIntegerField("étampes bonus nettes", default=0)
+@@ -334,0 +428,2 @@ class TransactionCafe(models.Model):
++    etampes_bonus = models.PositiveIntegerField(default=0, editable=False)
++    seuil_fidelite_applique = models.PositiveIntegerField(null=True, blank=True, editable=False)
+@@ -447 +542 @@ def proteger_promotion_utilisee(sender, instance, **kwargs):
+-        if instance.annulee_le or instance.transactions.exists():
++        if instance.annulee_le or instance.est_utilisee():
+@@ -465 +560 @@ def valider_liens_promotions(sender, instance, action, reverse, pk_set, **kwargs
+-        if modifiees and (promotion.annulee_le or promotion.transactions.exists()):
++        if modifiees and (promotion.annulee_le or promotion.est_utilisee()):
+diff --git a/src/CafeDolbeau/permissions.py b/src/CafeDolbeau/permissions.py
+index e801b30..ee27de8 100644
+--- a/src/CafeDolbeau/permissions.py
++++ b/src/CafeDolbeau/permissions.py
+@@ -48,0 +49,11 @@ def verifier_acces_succursale(employe, succursale_id):
++def peut_gerer_promotion(employe, promotion):
++    if est_proprietaire(employe):
++        return True
++    if not employe.is_active or not employe.has_perm(PERMISSION_GERANT):
++        return False
++    if promotion.regime != "bonus" or promotion.reseau:
++        return False
++    ids = list(promotion.succursales.values_list("pk", flat=True))
++    return len(ids) == 1 and succursales_autorisees(employe).filter(pk=ids[0]).exists()
++
++
+diff --git a/src/CafeDolbeau/promotions.py b/src/CafeDolbeau/promotions.py
+index afe066f..7b9fa7b 100644
+--- a/src/CafeDolbeau/promotions.py
++++ b/src/CafeDolbeau/promotions.py
+@@ -2,0 +3 @@ from django.core.exceptions import ValidationError
++from django.db.models import Q
+@@ -3,0 +5 @@ from django.utils import timezone
++from datetime import date
+@@ -5 +7 @@ from django.utils import timezone
+-from .models import CompteurPromotion, Promotion, Succursale
++from .models import ChoixPromotion, CompteurPromotion, Promotion, Succursale
+@@ -11,3 +13,34 @@ LIMITE = 2147483647
+-def promotion_courante(succursale_id, *, verrouiller=False):
+-    if verrouiller:
+-        Succursale.objects.select_for_update().get(pk=succursale_id)
++def verifier_planification(promotion, succursales):
++    if promotion.annulee_le or not promotion.date_debut:
++        return
++    if promotion.frequence == Promotion.Frequence.HEBDOMADAIRE and promotion.jour_semaine is None:
++        raise ValidationError("Choisissez le jour de la récurrence.")
++    autres = Promotion.objects.filter(annulee_le__isnull=True).exclude(pk=promotion.pk)
++    if not promotion.reseau:
++        ids = list(succursales)
++        if not ids:
++            return
++        autres = autres.filter(Q(reseau=True) | Q(affectations__succursale_id__in=ids))
++    autres = autres.filter(Q(date_fin__isnull=True) | Q(date_fin__gte=promotion.date_debut))
++    if promotion.date_fin:
++        autres = autres.filter(date_debut__lte=promotion.date_fin)
++    for autre in autres.distinct():
++        debut = max(promotion.date_debut, autre.date_debut)
++        fin = min(promotion.date_fin or date.max, autre.date_fin or date.max)
++        jours = {p.jour_semaine for p in (promotion, autre) if p.frequence == Promotion.Frequence.HEBDOMADAIRE}
++        if len(jours) > 1:
++            continue
++        if jours:
++            decalage = (next(iter(jours)) - debut.weekday()) % 7
++            if (fin - debut).days < decalage:
++                continue
++        if promotion.regime == Promotion.Regime.HISTORIQUE or autre.regime == Promotion.Regime.HISTORIQUE:
++            raise ValidationError("Une autre promotion est déjà prévue à ces dates dans une succursale choisie.")
++        if promotion.frequence == autre.frequence:
++            raise ValidationError("Deux promotions de même fréquence ne peuvent pas s’appliquer simultanément.")
++        limitee = promotion if promotion.frequence == Promotion.Frequence.PERIODE else autre
++        if not limitee.priorite_recurrence:
++            raise ValidationError("Choisissez explicitement la promotion limitée ou récurrente pour cette période.")
++
++
++def promotions_applicables(succursale_id, *, verrouiller=False):
+@@ -16,3 +49,5 @@ def promotion_courante(succursale_id, *, verrouiller=False):
+-        affectations__succursale_id=succursale_id,
+-        date_debut__lte=jour, date_fin__gte=jour, annulee_le__isnull=True,
+-    )
++        Q(reseau=True) | Q(affectations__succursale_id=succursale_id),
++        Q(date_fin__isnull=True) | Q(date_fin__gte=jour),
++        date_debut__lte=jour, annulee_le__isnull=True,
++    ).filter(Q(frequence=Promotion.Frequence.PERIODE) | Q(jour_semaine=jour.weekday()))
++    # DISTINCT n’est pas compatible avec FOR UPDATE; dédoublonner après verrouillage.
+@@ -21 +56,60 @@ def promotion_courante(succursale_id, *, verrouiller=False):
+-    return promotions.first()
++    return list(promotions)
++
++
++def promotion_courante(succursale_id, *, verrouiller=False):
++    if verrouiller:
++        Succursale.objects.select_for_update().get(pk=succursale_id)
++    promotions = promotions_applicables(succursale_id, verrouiller=verrouiller)
++    # Une promotion réseau peut produire plusieurs lignes via ses affectations.
++    promotions = list({p.pk: p for p in promotions}.values())
++    if not promotions:
++        return None
++    historiques = [p for p in promotions if p.regime == Promotion.Regime.HISTORIQUE]
++    if historiques:
++        if len(promotions) != 1:
++            raise ValidationError("Les deux régimes de promotion ne peuvent pas être appliqués ensemble.")
++        return historiques[0]
++    limitees = [p for p in promotions if p.frequence == Promotion.Frequence.PERIODE]
++    recurrentes = [p for p in promotions if p.frequence == Promotion.Frequence.HEBDOMADAIRE]
++    if len(limitees) > 1 or len(recurrentes) > 1:
++        raise ValidationError("La planification contient plusieurs promotions incompatibles.")
++    if not limitees:
++        return recurrentes[0]
++    limitee = limitees[0]
++    local = ChoixPromotion.objects.filter(promotion=limitee, succursale_id=succursale_id).first()
++    choix = local.choix if local else limitee.priorite_recurrence
++    if choix == Promotion.Priorite.RECURRENTE:
++        return recurrentes[0] if recurrentes else None
++    if recurrentes and not choix:
++        raise ValidationError("Le choix entre les promotions n’est pas configuré.")
++    return limitee
++
++
++def figer_choix_promotion(succursale_id):
++    for promotion in {p.pk: p for p in promotions_applicables(succursale_id)}.values():
++        if promotion.regime == Promotion.Regime.BONUS and promotion.frequence == Promotion.Frequence.PERIODE:
++            choix, _ = ChoixPromotion.objects.get_or_create(
++                promotion=promotion, succursale_id=succursale_id,
++                defaults={"choix": promotion.priorite_recurrence or Promotion.Priorite.LIMITEE},
++            )
++            ChoixPromotion.objects.filter(pk=choix.pk, utilise_le__isnull=True).update(utilise_le=timezone.now())
++
++
++def enregistrer_choix(promotion_id, succursale_id, choix, *, employe):
++    from django.core.exceptions import PermissionDenied
++    from django.db import transaction
++    from .models import Employe
++    from .permissions import PERMISSION_GERANT, verifier_acces_succursale
++    with transaction.atomic():
++        acteur = Employe.objects.get(pk=employe.pk)
++        if not acteur.is_active or not acteur.has_perm(PERMISSION_GERANT):
++            raise PermissionDenied
++        verifier_acces_succursale(acteur, succursale_id)
++        Succursale.objects.select_for_update().get(pk=succursale_id)
++        promotion = Promotion.objects.select_for_update().get(pk=promotion_id)
++        local = ChoixPromotion.objects.filter(promotion=promotion, succursale_id=succursale_id).first()
++        if local is None:
++            local = ChoixPromotion(promotion=promotion, succursale_id=succursale_id)
++        local.choix, local.modifie_par = choix, acteur
++        local.save()
++        return local
+@@ -31 +125,5 @@ def contexte_promotion(client, succursale_id):
+-        "fin": promotion.date_fin.isoformat(),
++        "fin": promotion.date_fin.isoformat() if promotion.date_fin else None,
++        "bonus": promotion.regime == Promotion.Regime.BONUS,
++        "etampes_par_achat": promotion.etampes_par_achat,
++        "etampes_bonus": compteur.etampes_bonus if compteur else 0,
++        "recurrence": promotion.get_jour_semaine_display() if promotion.frequence == Promotion.Frequence.HEBDOMADAIRE else "",
+@@ -39,2 +137,3 @@ def instantane_promotions(client):
+-        str(ligne.promotion_id): [ligne.progression, ligne.cafes_gratuits]
+-        for ligne in CompteurPromotion.objects.filter(client=client).order_by("promotion_id")
++        str(ligne.promotion_id): ([ligne.progression, ligne.cafes_gratuits, ligne.etampes_bonus]
++            if ligne.promotion.regime == Promotion.Regime.BONUS else [ligne.progression, ligne.cafes_gratuits])
++        for ligne in CompteurPromotion.objects.filter(client=client).select_related("promotion").order_by("promotion_id")
+@@ -48 +147,8 @@ def fusionner_compteurs(source, destination):
+-    for identifiant, (progression, gratuits) in avant_source.items():
++    for identifiant, valeurs in avant_source.items():
++        progression, gratuits = valeurs[:2]
++        if len(valeurs) == 3:
++            bonus = valeurs[2] + resultat.get(identifiant, [0, 0, 0])[2]
++            if bonus > LIMITE:
++                raise ValidationError("La fusion dépasse la limite des étampes bonus.")
++            resultat[identifiant] = [0, 0, bonus]
++            continue
+@@ -60 +166,2 @@ def restaurer_compteurs(client, instantane):
+-    for identifiant, (progression, gratuits) in instantane.items():
++    for identifiant, valeurs in instantane.items():
++        progression, gratuits = valeurs[:2]
+@@ -63 +170,2 @@ def restaurer_compteurs(client, instantane):
+-            defaults={"progression": progression, "cafes_gratuits": gratuits},
++            defaults={"progression": progression, "cafes_gratuits": gratuits,
++                      "etampes_bonus": valeurs[2] if len(valeurs) == 3 else 0},
+@@ -71 +179 @@ def effets_annulation_promotion(client, lignes):
+-        if ligne.promotion_id:
++        if ligne.promotion_id and ligne.promotion.regime == Promotion.Regime.HISTORIQUE:
+@@ -95 +203 @@ def annuler_promotion(promotion_id, *, employe, motif=""):
+-    from .permissions import est_proprietaire
++    from .permissions import peut_gerer_promotion
+@@ -101,2 +208,0 @@ def annuler_promotion(promotion_id, *, employe, motif=""):
+-        if not est_proprietaire(acteur):
+-            raise PermissionDenied
+@@ -104,0 +211,2 @@ def annuler_promotion(promotion_id, *, employe, motif=""):
++        if not peut_gerer_promotion(acteur, promotion):
++            raise PermissionDenied
+@@ -108 +216 @@ def annuler_promotion(promotion_id, *, employe, motif=""):
+-        if not promotion.date_debut <= jour <= promotion.date_fin:
++        if not promotion.en_cours(jour):
+diff --git a/src/CafeDolbeau/rapports.py b/src/CafeDolbeau/rapports.py
+index cdec2b5..48d5b4f 100644
+--- a/src/CafeDolbeau/rapports.py
++++ b/src/CafeDolbeau/rapports.py
+@@ -2,0 +3 @@ from dataclasses import dataclass
++from decimal import Decimal
+@@ -101,0 +103,19 @@ class SyntheseRapport:
++@dataclass
++class CoutPromotion:
++    promotion_id: int
++    nom: str
++    regime: str
++    succursale: str
++    accordees: int = 0
++    annulees: int = 0
++    equivalent: Decimal = Decimal(0)
++
++    @property
++    def net(self):
++        return self.accordees - self.annulees
++
++    @property
++    def historique(self):
++        return self.regime == "historique"
++
++
+@@ -113,0 +134 @@ class Rapport:
++    promotions: tuple = ()
+@@ -193 +214,2 @@ def generer_rapport(*, date_debut, date_fin, types, precision, employe, succursa
+-    lignes = TransactionCafe.objects.filter(type_transaction__in=types, succursale_id__in=identifiants).filter(
++    couts = {}
++    lignes = TransactionCafe.objects.filter(succursale_id__in=identifiants).filter(
+@@ -199,0 +222 @@ def generer_rapport(*, date_debut, date_fin, types, precision, employe, succursa
++        "promotion__nom", "promotion__regime", "etampes_bonus", "seuil_fidelite_applique",
+@@ -211,0 +235,15 @@ def generer_rapport(*, date_debut, date_fin, types, precision, employe, succursa
++            if ligne["promotion_id"]:
++                for succursale_id, libelle in ((ligne["succursale_id"], f'#{ligne["succursale_id"]} — {ligne["succursale__nom"]}'),
++                                               (None, "Global — succursales sélectionnées")):
++                    cle_cout = (ligne["promotion_id"], succursale_id)
++                    cout = couts.setdefault(cle_cout, CoutPromotion(ligne["promotion_id"], ligne["promotion__nom"],
++                                                                  ligne["promotion__regime"], libelle))
++                    if annulation:
++                        cout.annulees += ligne["etampes_bonus"]
++                    else:
++                        cout.accordees += ligne["etampes_bonus"]
++                    if ligne["seuil_fidelite_applique"]:
++                        cout.equivalent += (Decimal(-1 if annulation else 1) * ligne["etampes_bonus"]
++                                            / ligne["seuil_fidelite_applique"])
++            if ligne["type_transaction"] not in colonnes:
++                continue
+@@ -233 +271 @@ def generer_rapport(*, date_debut, date_fin, types, precision, employe, succursa
+-                   tuple(par_succursale))
++                   tuple(par_succursale), tuple(couts.values()))
+@@ -354,0 +393,11 @@ def exporter_excel(rapport):
++    if rapport.promotions:
++        promotions = classeur.create_sheet("Promotions")
++        _ajouter_ligne(promotions, ["Promotion", "Nom", "Succursale / sélection", "Régime", "Bonus accordés",
++                                   "Bonus annulés", "Bonus nets", "Équivalent théorique en cafés"])
++        for cout in rapport.promotions:
++            _ajouter_ligne(promotions, [cout.promotion_id, cout.nom, cout.succursale,
++                "Historique — bonus non applicables" if cout.historique else "Étampes communes",
++                None if cout.historique else cout.accordees, None if cout.historique else cout.annulees,
++                None if cout.historique else cout.net, None if cout.historique else cout.equivalent])
++            promotions.cell(promotions.max_row, 8).number_format = '0.00'
++        _mettre_en_forme(promotions)
+diff --git a/src/CafeDolbeau/services.py b/src/CafeDolbeau/services.py
+index be26248..323ade1 100644
+--- a/src/CafeDolbeau/services.py
++++ b/src/CafeDolbeau/services.py
+@@ -16 +16 @@ from .promotions import (
+-    promotion_courante, restaurer_compteurs,
++    promotion_courante, restaurer_compteurs, figer_choix_promotion,
+@@ -250,0 +251 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
++        historique = promotion is not None and promotion.regime == promotion.Regime.HISTORIQUE
+@@ -254,0 +256 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
++        seuil_applique = ParametresCafe.charger().seuil_gratuite_actif
+@@ -262 +264 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
+-            promo_utilises = min(compteur_promo.cafes_gratuits, quantite) if utilise and compteur_promo else 0
++            promo_utilises = min(compteur_promo.cafes_gratuits, quantite) if utilise and compteur_promo and historique else 0
+@@ -266 +268,6 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
+-            if promotion:
++            etampes = achetes * (promotion.etampes_par_achat if promotion and not historique else 1)
++            if etampes > 2147483647:
++                raise ValidationError("L’opération dépasse la limite des étampes.")
++            if achetes:
++                figer_choix_promotion(succursale_id)
++            if historique:
+@@ -270 +277,2 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
+-                gratuits = ParametresCafe.charger().calculer_cafes_gratuits(client_actuel.nombre_cafes_fidelite, achetes)
++                gratuits = ((client_actuel.nombre_cafes_fidelite + etampes) // seuil_applique
++                            - client_actuel.nombre_cafes_fidelite // seuil_applique)
+@@ -275,2 +283,2 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
+-                (TransactionCafe.Type.ACHAT, achetes, (achetes, 0, 0), 0 if promotion else achetes, progression, 0),
+-                (TransactionCafe.Type.GRATUIT, gratuits, (0, 0, 0 if promotion else gratuits), 0, 0, gratuits if promotion else 0),
++                (TransactionCafe.Type.ACHAT, achetes, (achetes, 0, 0), 0 if historique else etampes, progression, 0),
++                (TransactionCafe.Type.GRATUIT, gratuits, (0, 0, 0 if historique else gratuits), 0, 0, gratuits if historique else 0),
+@@ -286,0 +295,4 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
++                    etampes_bonus=(nombre * (promotion.etampes_par_achat - 1)
++                        if promotion and not historique and type_cafe == TransactionCafe.Type.ACHAT else 0),
++                    seuil_fidelite_applique=(seuil_applique
++                        if promotion and not historique and type_cafe == TransactionCafe.Type.ACHAT else None),
+@@ -304 +316,2 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
+-            if not 0 <= compteur_promo.cafes_gratuits <= 2147483647:
++            compteur_promo.etampes_bonus += sum(ligne.etampes_bonus for ligne in resultats)
++            if not 0 <= compteur_promo.cafes_gratuits <= 2147483647 or compteur_promo.etampes_bonus > 2147483647:
+@@ -423,0 +437,8 @@ def annuler_operation(transaction_id, employe, details_anciennes=None, *, succur
++            bonus_par_promotion = {}
++            for ligne in lignes:
++                if ligne.etampes_bonus:
++                    bonus_par_promotion[ligne.promotion_id] = bonus_par_promotion.get(ligne.promotion_id, 0) + ligne.etampes_bonus
++            for promotion_id, bonus in bonus_par_promotion.items():
++                compteur = CompteurPromotion.objects.get(client=client, promotion_id=promotion_id)
++                compteur.etampes_bonus = max(0, compteur.etampes_bonus - bonus)
++                compteur.save(update_fields=["etampes_bonus"])
+diff --git a/src/CafeDolbeau/templates/admin/CafeDolbeau/promotion/change_form.html b/src/CafeDolbeau/templates/admin/CafeDolbeau/promotion/change_form.html
+index 06a27c6..b4668d9 100644
+--- a/src/CafeDolbeau/templates/admin/CafeDolbeau/promotion/change_form.html
++++ b/src/CafeDolbeau/templates/admin/CafeDolbeau/promotion/change_form.html
+@@ -5,0 +6,10 @@
++{% block after_field_sets %}
++{{ block.super }}
++{% if applications_locales %}
++<fieldset class="module"><h2>Application actuelle par café</h2>
++<ul>{% for cafe, etat in applications_locales %}<li>{{ cafe }} : {{ etat }}</li>{% endfor %}</ul>
++<p><a href="{{ choix_local_url }}">Consulter ou créer un choix local pour une promotion limitée</a></p>
++<p>Un choix de récurrence suspend la promotion limitée pendant toute sa période, y compris les jours sans récurrence. Le choix se fige au premier achat dans le café.</p>
++</fieldset>
++{% endif %}
++{% endblock %}
+diff --git a/src/CafeDolbeau/templates/admin/CafeDolbeau/promotion/confirmer_annulation.html b/src/CafeDolbeau/templates/admin/CafeDolbeau/promotion/confirmer_annulation.html
+index db5c36a..7d17fa8 100644
+--- a/src/CafeDolbeau/templates/admin/CafeDolbeau/promotion/confirmer_annulation.html
++++ b/src/CafeDolbeau/templates/admin/CafeDolbeau/promotion/confirmer_annulation.html
+@@ -6 +6,6 @@
+-<p>La fidélité habituelle reprend. La progression et les cafés gratuits de cette promotion deviennent inutilisables. Les achats, les transactions et les compteurs restent conservés dans l’historique.</p>
++{% if promotion.regime == "historique" %}
++<p>La fidélité habituelle reprend. La progression et les cafés gratuits de cette promotion deviennent inutilisables.</p>
++{% else %}
++<p>Les étampes et récompenses déjà accordées restent disponibles. Une récurrente temporairement remplacée reprend à ses prochains jours prévus si elle est toujours valide.</p>
++{% endif %}
++<p>Les achats, les transactions et les compteurs restent conservés dans l’historique.</p>
+diff --git a/src/CafeDolbeau/templates/compteur_promotion.html b/src/CafeDolbeau/templates/compteur_promotion.html
+index ccd4985..882f1ba 100644
+--- a/src/CafeDolbeau/templates/compteur_promotion.html
++++ b/src/CafeDolbeau/templates/compteur_promotion.html
+@@ -4 +4,7 @@
+-    <p>{{ promotion.seuil }} cafés achetés pour un gratuit — jusqu’au {{ promotion.fin }} inclus.</p>
++    {% if promotion.bonus %}
++    <p>{{ promotion.etampes_par_achat }} étampes par café acheté directement, dans la fidélité commune.</p>
++    {% if promotion.recurrence %}<p>Chaque {{ promotion.recurrence }}.</p>{% endif %}
++    <p>{% if promotion.fin %}Jusqu’au {{ promotion.fin }} inclus.{% else %}Sans date de fin.{% endif %}</p>
++    <p>Étampes bonus nettes suivies pour ce client : {{ promotion.etampes_bonus }}.</p>
++    {% else %}
++    <p>Régime historique : {{ promotion.seuil }} cafés achetés pour un gratuit — jusqu’au {{ promotion.fin }} inclus.</p>
+@@ -6,0 +13 @@
++    {% endif %}
+diff --git a/src/CafeDolbeau/templates/rapports.html b/src/CafeDolbeau/templates/rapports.html
+index 1c355ac..550c7df 100644
+--- a/src/CafeDolbeau/templates/rapports.html
++++ b/src/CafeDolbeau/templates/rapports.html
+@@ -60,0 +61,12 @@
++    <section aria-labelledby="titre-promotions">
++        <h2 id="titre-promotions">Coût des promotions</h2>
++        <p>Indépendant des types de cafés sélectionnés. Les bonus sont déduits à la date de leur annulation. L’équivalent théorique utilise le seuil enregistré lors de l’achat; il ne compte pas les cafés réellement consommés. Les lignes globales regroupent les cafés sélectionnés et ne s’ajoutent pas à leurs lignes individuelles.</p>
++        <div class="table-scroll"><table>
++            <thead><tr><th>Promotion</th><th>Café / sélection</th><th>Bonus accordés</th><th>Bonus annulés</th><th>Bonus nets</th><th>Équivalent théorique en cafés</th></tr></thead>
++            <tbody>{% for cout in rapport.promotions %}<tr>
++                <td>#{{ cout.promotion_id }} — {{ cout.nom }}</td><td>{{ cout.succursale }}</td>
++                {% if cout.historique %}<td colspan="4">Régime historique : bonus non applicables.</td>{% else %}
++                <td>{{ cout.accordees }}</td><td>{{ cout.annulees }}</td><td>{{ cout.net }}</td><td>{{ cout.equivalent|floatformat:2 }}</td>{% endif %}
++            </tr>{% empty %}<tr><td colspan="6">Aucune activité promotionnelle pour cette période.</td></tr>{% endfor %}</tbody>
++        </table></div>
++    </section>
+diff --git a/src/CafeDolbeau/templates/transactions_cafe.html b/src/CafeDolbeau/templates/transactions_cafe.html
+index b0728e0..4c397b6 100644
+--- a/src/CafeDolbeau/templates/transactions_cafe.html
++++ b/src/CafeDolbeau/templates/transactions_cafe.html
+@@ -7,0 +8 @@
++                    {% if transaction.seuil_fidelite_applique %}<small>{{ transaction.variation_fidelite }} étampes, dont {{ transaction.etampes_bonus }} bonus — seuil {{ transaction.seuil_fidelite_applique }}</small>{% endif %}
+diff --git a/src/CafeDolbeau/test/test_fusions_clients.py b/src/CafeDolbeau/test/test_fusions_clients.py
+index 46686c3..92952f5 100644
+--- a/src/CafeDolbeau/test/test_fusions_clients.py
++++ b/src/CafeDolbeau/test/test_fusions_clients.py
+@@ -720 +720,2 @@ class FusionMigrationTests(TransactionTestCase):
+-                 "variation_progression_promotion": 0, "variation_gratuits_promotion": 0} for ligne in transactions
++                 "variation_progression_promotion": 0, "variation_gratuits_promotion": 0,
++                 "etampes_bonus": 0, "seuil_fidelite_applique": None} for ligne in transactions
+@@ -750 +751,2 @@ class FusionMigrationTests(TransactionTestCase):
+-                 "variation_progression_promotion": 0, "variation_gratuits_promotion": 0} for ligne in lignes
++                 "variation_progression_promotion": 0, "variation_gratuits_promotion": 0,
++                 "etampes_bonus": 0, "seuil_fidelite_applique": None} for ligne in lignes
+diff --git a/src/CafeDolbeau/test/test_promotions.py b/src/CafeDolbeau/test/test_promotions.py
+index 339a543..50f1abc 100644
+--- a/src/CafeDolbeau/test/test_promotions.py
++++ b/src/CafeDolbeau/test/test_promotions.py
+@@ -336 +336 @@ class PromotionsTests(TestCase):
+-    def test_admin_reserve_au_proprietaire_et_post_forge_refuse(self):
++    def test_admin_ouvert_au_gerant_et_ancien_regime_reserve_au_proprietaire(self):
+@@ -338 +338 @@ class PromotionsTests(TestCase):
+-        for acteur in (self.barista, self.gerant):
++        for acteur in (self.barista,):
+@@ -341,0 +342,4 @@ class PromotionsTests(TestCase):
++        self.client.force_login(self.gerant)
++        self.assertEqual(self.client.get(url).status_code, 200)
++        self.assertIn(self.client.post(reverse("admin:CafeDolbeau_promotion_change", args=[self.promotion.pk]),
++                                       {"nom": "Forgée"}).status_code, (302, 403))
+@@ -350 +354,2 @@ class PromotionsTests(TestCase):
+-                   "date_fin": demain.isoformat(), "succursales": [1], "_save": "Enregistrer"}
++                   "date_fin": demain.isoformat(), "succursales": [1], "_save": "Enregistrer",
++                   "frequence": "periode", "etampes_par_achat": 2}
+diff --git a/src/CafeDolbeau/migrations/0021_promotions_etampes.py b/src/CafeDolbeau/migrations/0021_promotions_etampes.py
+new file mode 100644
+index 0000000..a26f72a
+--- /dev/null
++++ b/src/CafeDolbeau/migrations/0021_promotions_etampes.py
+@@ -0,0 +1,109 @@
++# Generated by Django 5.2.17 on 2026-12-17 20:41
++
++import django.core.validators
++import django.db.models.deletion
++from django.db import migrations, models
++
++
++class Migration(migrations.Migration):
++
++    dependencies = [
++        ('CafeDolbeau', '0020_annulation_promotions'),
++    ]
++
++    operations = [
++        migrations.CreateModel(
++            name='ChoixPromotion',
++            fields=[
++                ('id', models.BigAutoField(auto_created=True, primary_key=True, serialize=False, verbose_name='ID')),
++                ('choix', models.CharField(choices=[('limitee', 'Appliquer la promotion limitée'), ('recurrente', 'Conserver la promotion récurrente')], max_length=10)),
++                ('utilise_le', models.DateTimeField(blank=True, editable=False, null=True)),
++            ],
++            options={
++                'verbose_name': 'choix local de promotion',
++                'verbose_name_plural': 'choix locaux de promotions',
++            },
++        ),
++        migrations.AddField(
++            model_name='compteurpromotion',
++            name='etampes_bonus',
++            field=models.PositiveIntegerField(default=0, verbose_name='étampes bonus nettes'),
++        ),
++        migrations.AddField(
++            model_name='promotion',
++            name='etampes_par_achat',
++            field=models.PositiveIntegerField(default=2, validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(2147483647)]),
++        ),
++        migrations.AddField(
++            model_name='promotion',
++            name='frequence',
++            field=models.CharField(choices=[('periode', 'Période limitée'), ('hebdomadaire', 'Chaque semaine')], default='periode', max_length=12),
++        ),
++        migrations.AddField(
++            model_name='promotion',
++            name='jour_semaine',
++            field=models.PositiveSmallIntegerField(blank=True, choices=[(0, 'Lundi'), (1, 'Mardi'), (2, 'Mercredi'), (3, 'Jeudi'), (4, 'Vendredi'), (5, 'Samedi'), (6, 'Dimanche')], null=True),
++        ),
++        migrations.AddField(
++            model_name='promotion',
++            name='priorite_recurrence',
++            field=models.CharField(blank=True, choices=[('limitee', 'Appliquer la promotion limitée'), ('recurrente', 'Conserver la promotion récurrente')], default='', max_length=10, verbose_name='Choix en présence d’une récurrence'),
++        ),
++        migrations.AddField(
++            model_name='promotion',
++            name='regime',
++            field=models.CharField(choices=[('historique', 'Historique : seuil séparé'), ('bonus', 'Étampes communes')], default='historique', max_length=12),
++        ),
++        migrations.AddField(
++            model_name='promotion',
++            name='reseau',
++            field=models.BooleanField(default=False, verbose_name='Tout le réseau, y compris les futures succursales'),
++        ),
++        migrations.AddField(
++            model_name='transactioncafe',
++            name='etampes_bonus',
++            field=models.PositiveIntegerField(default=0, editable=False),
++        ),
++        migrations.AddField(
++            model_name='transactioncafe',
++            name='seuil_fidelite_applique',
++            field=models.PositiveIntegerField(blank=True, editable=False, null=True),
++        ),
++        migrations.AlterField(
++            model_name='promotion',
++            name='cafes_pour_gratuite',
++            field=models.PositiveIntegerField(default=10, validators=[django.core.validators.MinValueValidator(1), django.core.validators.MaxValueValidator(2147483647)], verbose_name='cafés achetés pour un gratuit'),
++        ),
++        migrations.AlterField(
++            model_name='promotion',
++            name='date_fin',
++            field=models.DateField(blank=True, null=True, verbose_name='date de fin incluse'),
++        ),
++        migrations.AddConstraint(
++            model_name='promotion',
++            constraint=models.CheckConstraint(condition=models.Q(('etampes_par_achat__gte', 1), ('etampes_par_achat__lte', 2147483647)), name='promotion_etampes_valides'),
++        ),
++        migrations.AddConstraint(
++            model_name='promotion',
++            constraint=models.CheckConstraint(condition=models.Q(models.Q(('date_fin__isnull', False), ('frequence', 'periode'), ('jour_semaine__isnull', True)), models.Q(('frequence', 'hebdomadaire'), ('jour_semaine__gte', 0), ('jour_semaine__isnull', False), ('jour_semaine__lte', 6), ('regime', 'bonus')), _connector='OR'), name='promotion_programmation_valide'),
++        ),
++        migrations.AddField(
++            model_name='choixpromotion',
++            name='modifie_par',
++            field=models.ForeignKey(editable=False, null=True, on_delete=django.db.models.deletion.PROTECT, to='CafeDolbeau.employe'),
++        ),
++        migrations.AddField(
++            model_name='choixpromotion',
++            name='promotion',
++            field=models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='choix_locaux', to='CafeDolbeau.promotion'),
++        ),
++        migrations.AddField(
++            model_name='choixpromotion',
++            name='succursale',
++            field=models.ForeignKey(on_delete=django.db.models.deletion.PROTECT, related_name='choix_promotions', to='CafeDolbeau.succursale'),
++        ),
++        migrations.AddConstraint(
++            model_name='choixpromotion',
++            constraint=models.UniqueConstraint(fields=('promotion', 'succursale'), name='choix_promotion_local_unique'),
++        ),
++    ]
+diff --git a/src/CafeDolbeau/test/test_promotions_etampes.py b/src/CafeDolbeau/test/test_promotions_etampes.py
+new file mode 100644
+index 0000000..b8acdde
+--- /dev/null
++++ b/src/CafeDolbeau/test/test_promotions_etampes.py
+@@ -0,0 +1,327 @@
++from concurrent.futures import ThreadPoolExecutor
++from datetime import timedelta
++from decimal import Decimal
++from threading import Barrier
++from unittest.mock import patch
++
++from django.core.exceptions import PermissionDenied, ValidationError
++from django.contrib import admin
++from django.db import close_old_connections, connection
++from django.db.migrations.executor import MigrationExecutor
++from django.test import TestCase, TransactionTestCase
++from django.urls import reverse
++from django.utils import timezone
++from openpyxl import load_workbook
++
++from ..models import (AffectationEmployeSuccursale, ChoixPromotion, Client, CompteurPromotion,
++                      ParametresCafe, Promotion, Succursale, TransactionCafe)
++from ..promotions import annuler_promotion, enregistrer_choix, promotion_courante
++from ..rapports import exporter_excel, generer_rapport
++from ..services import ajouter_cafes, annuler_fusion, annuler_operation, fusionner_clients
++from .test_annulations import creer_employe
++
++
++class PromotionsEtampesTests(TestCase):
++    def setUp(self):
++        self.jour = timezone.localdate()
++        self.owner = creer_employe('owner-d5', 'Propriétaire')
++        self.gerant = creer_employe('gerant-d5', 'Gérant')
++        self.barista = creer_employe('barista-d5')
++        self.s2 = Succursale.objects.create(nom='Deuxième')
++        self.personne = Client.objects.create(nom_complet='Camille', telephone='d5', nombre_cafes_achetes=9)
++
++    def promo(self, **kwargs):
++        valeurs = dict(nom='Bonus', regime='bonus', date_debut=self.jour,
++                       date_fin=self.jour + timedelta(days=14), reseau=True, etampes_par_achat=2)
++        valeurs.update(kwargs)
++        return Promotion.objects.create(**valeurs)
++
++    def recurrente(self, **kwargs):
++        valeurs = dict(frequence='hebdomadaire', jour_semaine=self.jour.weekday(), date_fin=None,
++                       etampes_par_achat=3)
++        valeurs.update(kwargs)
++        return self.promo(**valeurs)
++
++    def achat(self, nombre=1, succursale=1, personne=None):
++        return ajouter_cafes(personne or self.personne, nombre, employe=self.owner, succursale_id=succursale)
++
++    def rapport(self, acteur=None, ids=None, debut=None, fin=None, types=('achat',)):
++        return generer_rapport(employe=acteur or self.owner, succursale_ids=ids or [1],
++            date_debut=debut or self.jour, date_fin=fin or self.jour, types=types, precision='transaction')
++
++    def test_etampes_communes_et_trace(self):
++        promotion = self.promo()
++        lignes = self.achat()
++        self.personne.refresh_from_db()
++        self.assertEqual((self.personne.nombre_cafes_achetes, self.personne.nombre_cafes_fidelite,
++                          self.personne.nombre_cafes_gratuits), (10, 11, 1))
++        achat = next(l for l in lignes if l.type_transaction == 'achat')
++        self.assertEqual((achat.promotion_id, achat.etampes_bonus, achat.seuil_fidelite_applique), (promotion.pk, 1, 10))
++        compteur = CompteurPromotion.objects.get(client=self.personne, promotion=promotion)
++        self.assertEqual((compteur.etampes_bonus, compteur.progression, compteur.cafes_gratuits), (1, 0, 0))
++
++    def test_remplacement_local_sans_cumul_et_choix_fige(self):
++        recurrence = self.recurrente()
++        limitee = self.promo(priorite_recurrence='limitee')
++        enregistrer_choix(limitee.pk, 1, 'recurrente', employe=self.gerant)
++        lignes = self.achat()
++        self.assertEqual({l.promotion_id for l in lignes}, {recurrence.pk})
++        self.assertEqual(lignes[0].variation_fidelite, 3)
++        self.assertEqual(promotion_courante(self.s2.pk), limitee)
++        with self.assertRaises(ValidationError):
++            enregistrer_choix(limitee.pk, 1, 'limitee', employe=self.gerant)
++        limitee.date_debut += timedelta(days=1)
++        with self.assertRaises(ValidationError):
++            limitee.save()
++
++    def test_defaut_reseau_herite_et_exception_locale(self):
++        recurrence = self.recurrente()
++        limitee = self.promo(priorite_recurrence='recurrente')
++        future = Succursale.objects.create(nom='Future')
++        self.assertEqual(promotion_courante(future.pk), recurrence)
++        enregistrer_choix(limitee.pk, 1, 'limitee', employe=self.gerant)
++        self.assertEqual(promotion_courante(1), limitee)
++        self.assertEqual(promotion_courante(future.pk), recurrence)
++
++    def test_recurrente_retenue_suspend_limitee_aussi_les_autres_jours(self):
++        self.recurrente(jour_semaine=(self.jour.weekday() + 1) % 7)
++        self.promo(priorite_recurrence='recurrente')
++        self.assertIsNone(promotion_courante(1))
++
++    def test_reprise_apres_fin_et_arret_anticipe(self):
++        recurrence = self.recurrente()
++        limitee = self.promo(date_fin=self.jour, priorite_recurrence='limitee')
++        self.assertEqual(promotion_courante(1), limitee)
++        with patch('django.utils.timezone.localdate', return_value=self.jour + timedelta(days=7)):
++            self.assertEqual(promotion_courante(1), recurrence)
++        annuler_promotion(limitee.pk, employe=self.owner)
++        self.assertEqual(promotion_courante(1), recurrence)
++
++    def test_recurrence_hors_jour_et_arret_hors_jour(self):
++        recurrence = self.recurrente(jour_semaine=(self.jour.weekday() + 1) % 7)
++        self.assertIsNone(promotion_courante(1))
++        self.assertTrue(annuler_promotion(recurrence.pk, employe=self.owner))
++
++    def test_refus_conflits_et_choix_manquant(self):
++        self.recurrente()
++        with self.assertRaisesMessage(ValidationError, 'explicitement'):
++            self.promo()
++        with self.assertRaises(ValidationError):
++            self.recurrente()
++        self.promo(priorite_recurrence='limitee')
++        with self.assertRaises(ValidationError):
++            self.promo(priorite_recurrence='recurrente')
++
++    def test_recurrences_jours_distincts_autorisees(self):
++        premiere = self.recurrente()
++        self.recurrente(jour_semaine=(self.jour.weekday() + 1) % 7)
++        self.assertEqual(promotion_courante(1), premiere)
++
++    def test_dates_inclusives_et_debut_passe_refuse(self):
++        with self.assertRaises(ValidationError):
++            self.promo(date_debut=self.jour - timedelta(days=1))
++        p = self.promo(date_fin=self.jour)
++        self.assertEqual(promotion_courante(1), p)
++        with patch('django.utils.timezone.localdate', return_value=self.jour + timedelta(days=1)):
++            self.assertIsNone(promotion_courante(1))
++
++    def test_modification_apres_utilisation(self):
++        p = self.recurrente()
++        self.achat()
++        for champ, valeur in (('etampes_par_achat', 4), ('jour_semaine', (self.jour.weekday() + 1) % 7),
++                              ('reseau', False), ('date_fin', self.jour)):
++            setattr(p, champ, valeur)
++            with self.assertRaises(ValidationError):
++                p.save()
++            p.refresh_from_db()
++        p.nom = 'Nom corrigé'
++        p.save()
++
++    def test_prepaye_sans_bonus_ni_figement_du_choix(self):
++        self.recurrente()
++        limitee = self.promo(priorite_recurrence='limitee')
++        lignes = ajouter_cafes(self.personne, 1, 'prepaye', employe=self.owner, succursale_id=1)
++        self.assertIsNone(lignes[0].promotion_id)
++        ajouter_cafes(self.personne, 3, 'utilise', employe=self.owner, succursale_id=1)
++        self.assertFalse(TransactionCafe.objects.filter(etampes_bonus__gt=0).exists())
++        enregistrer_choix(limitee.pk, 1, 'recurrente', employe=self.gerant)
++
++    def test_annulation_apres_consommation_sans_dette_et_idempotente(self):
++        p = self.promo()
++        lignes = self.achat()
++        ajouter_cafes(self.personne, 1, 'utilise', employe=self.owner, succursale_id=1)
++        self.assertEqual(annuler_operation(lignes[0].pk, self.owner), 2)
++        self.assertEqual(annuler_operation(lignes[0].pk, self.owner), 0)
++        self.personne.refresh_from_db()
++        self.assertEqual((self.personne.nombre_cafes_fidelite, self.personne.nombre_cafes_gratuits), (9, 0))
++        self.assertEqual(CompteurPromotion.objects.get(client=self.personne, promotion=p).etampes_bonus, 0)
++
++    def test_recompense_reste_apres_arret(self):
++        p = self.promo()
++        self.achat()
++        annuler_promotion(p.pk, employe=self.owner)
++        ajouter_cafes(self.personne, 1, 'utilise', employe=self.owner, succursale_id=1)
++        self.personne.refresh_from_db()
++        self.assertEqual((self.personne.nombre_cafes_gratuits, self.personne.nombre_cafes_achetes), (0, 10))
++
++    def test_fusion_et_annulation_conservent_suivi_bonus(self):
++        p = self.promo()
++        autre = Client.objects.create(nom_complet='Alex', telephone='d5-autre')
++        self.achat(2)
++        self.achat(3, personne=autre)
++        fusion = fusionner_clients(self.personne.pk, autre.pk, employe=self.owner)
++        self.assertEqual(CompteurPromotion.objects.get(client=autre, promotion=p).etampes_bonus, 5)
++        annuler_fusion(fusion.pk, employe=self.owner)
++        self.assertEqual(CompteurPromotion.objects.get(client=self.personne, promotion=p).etampes_bonus, 2)
++        self.assertEqual(CompteurPromotion.objects.get(client=autre, promotion=p).etampes_bonus, 3)
++
++    def test_rapport_bonus_independant_types_et_seuil_historique(self):
++        self.promo()
++        self.achat(5)
++        ParametresCafe.objects.filter(pk=1).update(cafes_pour_gratuite=20)
++        rapport = self.rapport(types=('prepaye',))
++        global_ = next(c for c in rapport.promotions if c.succursale.startswith('Global'))
++        self.assertEqual((global_.accordees, global_.annulees, global_.net, global_.equivalent), (5, 0, 5, Decimal('0.5')))
++        self.assertEqual(rapport.total, 0)
++        classeur = load_workbook(exporter_excel(rapport))
++        self.assertIn('Promotions', classeur.sheetnames)
++        self.assertEqual(classeur['Promotions'].cell(2, 8).value, 0.5)
++
++    def test_annulation_rapport_periode_ulterieure(self):
++        self.promo()
++        lignes = self.achat(2)
++        demain = self.jour + timedelta(days=1)
++        instant = timezone.now() + timedelta(days=1)
++        with patch('django.utils.timezone.now', return_value=instant):
++            annuler_operation(lignes[0].pk, self.owner)
++        cout = self.rapport(debut=demain, fin=demain).promotions[0]
++        self.assertEqual((cout.accordees, cout.annulees, cout.net, cout.equivalent), (0, 2, -2, Decimal('-0.2')))
++
++    def test_permissions_rapport_et_choix_local(self):
++        self.promo()
++        self.achat()
++        self.achat(succursale=self.s2.pk)
++        couts = self.rapport(acteur=self.gerant).promotions
++        self.assertTrue(all(str(self.s2) not in c.succursale for c in couts))
++        with self.assertRaises(PermissionDenied):
++            self.rapport(acteur=self.gerant, ids=[self.s2.pk])
++        p = Promotion.objects.first()
++        with self.assertRaises(PermissionDenied):
++            enregistrer_choix(p.pk, self.s2.pk, 'limitee', employe=self.gerant)
++        with self.assertRaises(PermissionDenied):
++            enregistrer_choix(p.pk, 1, 'limitee', employe=self.barista)
++
++    def test_creation_admin_locale_et_post_forge(self):
++        self.client.force_login(self.gerant)
++        url = reverse('admin:CafeDolbeau_promotion_add')
++        self.assertEqual(self.client.get(url).status_code, 200)
++        donnees = dict(nom='Locale', date_debut=self.jour.isoformat(), date_fin=self.jour.isoformat(),
++                       frequence='periode', etampes_par_achat=2, succursales=[1])
++        self.assertEqual(self.client.post(url, donnees).status_code, 302)
++        p = Promotion.objects.get(nom='Locale')
++        self.assertEqual(p.regime, 'bonus')
++        self.assertFalse(p.reseau)
++        donnees.update(nom='Forgée', succursales=[self.s2.pk])
++        self.assertEqual(self.client.post(url, donnees).status_code, 200)
++        self.assertFalse(Promotion.objects.filter(nom='Forgée').exists())
++        donnees.update(reseau=True, succursales=[])
++        self.assertEqual(self.client.post(url, donnees).status_code, 200)
++        self.assertFalse(Promotion.objects.filter(nom='Forgée').exists())
++        self.assertTrue(annuler_promotion(p.pk, employe=self.gerant))
++
++    def test_admin_choix_reseau_sans_droit_modifier_reseau(self):
++        self.recurrente()
++        p = self.promo(priorite_recurrence='limitee')
++        self.client.force_login(self.gerant)
++        self.assertEqual(self.client.get(reverse('admin:CafeDolbeau_promotion_change', args=[p.pk])).status_code, 200)
++        self.assertEqual(self.client.post(reverse('admin:CafeDolbeau_promotion_change', args=[p.pk]),
++                                         {'nom': 'Forgée'}).status_code, 403)
++        url = reverse('admin:CafeDolbeau_choixpromotion_add')
++        reponse = self.client.post(url, {'promotion': p.pk, 'succursale': 1, 'choix': 'recurrente'})
++        self.assertEqual(reponse.status_code, 302)
++        self.assertEqual(promotion_courante(1).frequence, 'hebdomadaire')
++
++    def test_formulaire_recurrence_sans_jour_ne_provoque_pas_erreur_serveur(self):
++        self.promo(priorite_recurrence='limitee')
++        self.client.force_login(self.owner)
++        reponse = self.client.post(reverse('admin:CafeDolbeau_promotion_add'), dict(
++            nom='Incomplète', frequence='hebdomadaire', etampes_par_achat=2, reseau=True,
++            date_debut=self.jour.isoformat()))
++        self.assertEqual(reponse.status_code, 200)
++        self.assertContains(reponse, 'jour')
++        self.assertFalse(Promotion.objects.filter(nom='Incomplète').exists())
++
++    def test_conflit_detecte_a_enregistrement_retourne_message_et_rollback(self):
++        self.client.force_login(self.owner)
++        url = reverse('admin:CafeDolbeau_promotion_add')
++        modeladmin = admin.site._registry[Promotion]
++        with patch.object(modeladmin, 'save_model', side_effect=ValidationError('Choix utilisé entre-temps.')):
++            reponse = self.client.post(url, dict(nom='Conflit', frequence='periode', etampes_par_achat=2,
++                reseau=True, date_debut=self.jour.isoformat(), date_fin=self.jour.isoformat()), follow=True)
++        self.assertEqual(reponse.status_code, 200)
++        self.assertContains(reponse, 'Choix utilisé entre-temps.')
++        self.assertFalse(Promotion.objects.filter(nom='Conflit').exists())
++
++    def test_regime_historique_ne_se_melange_pas(self):
++        ancien = Promotion.objects.create(nom='Ancienne', cafes_pour_gratuite=3,
++            date_debut=self.jour, date_fin=self.jour + timedelta(days=14))
++        ancien.succursales.add(Succursale.objects.get(pk=1))
++        with self.assertRaises(ValidationError):
++            self.recurrente()
++        self.achat(3)
++        self.assertTrue(self.rapport().promotions[0].historique)
++        self.assertEqual(CompteurPromotion.objects.get(promotion=ancien).cafes_gratuits, 1)
++
++    def test_depassement_etampes_annule_operation(self):
++        self.promo(etampes_par_achat=2147483647)
++        with self.assertRaises(ValidationError):
++            self.achat(2)
++        self.assertFalse(TransactionCafe.objects.exists())
++        self.assertFalse(CompteurPromotion.objects.exists())
++
++
++class MigrationPromotionsEtampesTests(TransactionTestCase):
++    def test_preserve_anciens_soldes_et_promotions(self):
++        executor = MigrationExecutor(connection)
++        latest = executor.loader.graph.leaf_nodes()
++        old = [('CafeDolbeau', '0020_annulation_promotions')]
++        executor.migrate(old)
++        try:
++            apps = executor.loader.project_state(old).apps
++            p = apps.get_model('CafeDolbeau', 'Promotion').objects.create(nom='Livrée', cafes_pour_gratuite=3,
++                    date_debut=timezone.localdate(), date_fin=timezone.localdate())
++            client = apps.get_model('CafeDolbeau', 'Client').objects.create(nom_complet='Ancien', telephone='migration',
++                    nombre_cafes_achetes=12, nombre_cafes_fidelite=9, nombre_cafes_gratuits=2)
++            apps.get_model('CafeDolbeau', 'CompteurPromotion').objects.create(promotion=p, client=client,
++                                                                           progression=2, cafes_gratuits=4)
++        finally:
++            MigrationExecutor(connection).migrate(latest)
++        p = Promotion.objects.get(pk=p.pk)
++        client = Client.objects.get(pk=client.pk)
++        compteur = CompteurPromotion.objects.get(promotion=p, client=client)
++        self.assertEqual((p.regime, p.cafes_pour_gratuite), ('historique', 3))
++        self.assertEqual((client.nombre_cafes_fidelite, client.nombre_cafes_gratuits), (9, 2))
++        self.assertEqual((compteur.progression, compteur.cafes_gratuits, compteur.etampes_bonus), (2, 4, 0))
++
++
++class ConcurrenceEtampesTests(TransactionTestCase):
++    def test_achats_concurrents_bonus_et_recompense(self):
++        if connection.vendor != 'postgresql':
++            self.skipTest('Verrouillage PostgreSQL requis.')
++        owner = creer_employe('owner-concurrent-d5', 'Propriétaire')
++        client = Client.objects.create(nom_complet='Concurrent', telephone='concurrent-d5', nombre_cafes_achetes=8)
++        Promotion.objects.create(nom='Double', regime='bonus', reseau=True, etampes_par_achat=2,
++                                 date_debut=timezone.localdate(), date_fin=timezone.localdate())
++        barriere = Barrier(2)
++        def achat():
++            close_old_connections()
++            try:
++                barriere.wait(timeout=10)
++                ajouter_cafes(client, 1, employe=owner, succursale_id=1)
++            finally:
++                close_old_connections()
++        with ThreadPoolExecutor(max_workers=2) as pool:
++            list(pool.map(lambda _: achat(), range(2)))
++        client.refresh_from_db()
++        self.assertEqual((client.nombre_cafes_fidelite, client.nombre_cafes_gratuits), (12, 1))
++        self.assertEqual(CompteurPromotion.objects.get(client=client).etampes_bonus, 2)

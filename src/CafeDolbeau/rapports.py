@@ -1,5 +1,6 @@
 from calendar import monthrange
 from dataclasses import dataclass
+from decimal import Decimal
 from datetime import date, datetime, time, timedelta
 from io import BytesIO
 from zoneinfo import ZoneInfo
@@ -100,6 +101,25 @@ class SyntheseRapport:
 
 
 @dataclass
+class CoutPromotion:
+    promotion_id: int
+    nom: str
+    regime: str
+    succursale: str
+    accordees: int = 0
+    annulees: int = 0
+    equivalent: Decimal = Decimal(0)
+
+    @property
+    def net(self):
+        return self.accordees - self.annulees
+
+    @property
+    def historique(self):
+        return self.regime == "historique"
+
+
+@dataclass
 class Rapport:
     date_debut: date
     date_fin: date
@@ -111,6 +131,7 @@ class Rapport:
     evenements: list
     succursales: tuple
     par_succursale: tuple
+    promotions: tuple = ()
 
     @property
     def syntheses(self):
@@ -190,13 +211,15 @@ def generer_rapport(*, date_debut, date_fin, types, precision, employe, succursa
             totaux_succursale, {groupe.debut: groupe for groupe in groupes_succursale},
         )
     evenements = []
-    lignes = TransactionCafe.objects.filter(type_transaction__in=types, succursale_id__in=identifiants).filter(
+    couts = {}
+    lignes = TransactionCafe.objects.filter(succursale_id__in=identifiants).filter(
         Q(date_creation__gte=debut, date_creation__lt=fin_exclusive)
         | Q(annulation__date_annulation__gte=debut, annulation__date_annulation__lt=fin_exclusive)
     ).order_by().values(
         "pk", "quantite", "type_transaction", "date_creation", "client__nom_complet",
         "promotion_id", "employe__username", "annulation__date_annulation", "annulation__employe__username",
         "succursale_id", "succursale__nom",
+        "promotion__nom", "promotion__regime", "etampes_bonus", "seuil_fidelite_applique",
     )
     libelles = dict(TYPES_RAPPORT)
     # Une seule lecture jointe : les événements et leurs traces partagent
@@ -208,6 +231,21 @@ def generer_rapport(*, date_debut, date_fin, types, precision, employe, succursa
         )
         for date, annulation, employe in dates:
             if date is None or not debut <= date < fin_exclusive:
+                continue
+            if ligne["promotion_id"]:
+                for succursale_id, libelle in ((ligne["succursale_id"], f'#{ligne["succursale_id"]} — {ligne["succursale__nom"]}'),
+                                               (None, "Global — succursales sélectionnées")):
+                    cle_cout = (ligne["promotion_id"], succursale_id)
+                    cout = couts.setdefault(cle_cout, CoutPromotion(ligne["promotion_id"], ligne["promotion__nom"],
+                                                                  ligne["promotion__regime"], libelle))
+                    if annulation:
+                        cout.annulees += ligne["etampes_bonus"]
+                    else:
+                        cout.accordees += ligne["etampes_bonus"]
+                    if ligne["seuil_fidelite_applique"]:
+                        cout.equivalent += (Decimal(-1 if annulation else 1) * ligne["etampes_bonus"]
+                                            / ligne["seuil_fidelite_applique"])
+            if ligne["type_transaction"] not in colonnes:
                 continue
             date_locale = date.astimezone(FUSEAU_RAPPORT)
             cle = date_debut if precision in ("periode", "transaction") else _debut_groupe(date_locale.date(), precision)
@@ -230,7 +268,7 @@ def generer_rapport(*, date_debut, date_fin, types, precision, employe, succursa
     evenements.sort(key=lambda evenement: (evenement.date.timestamp(), evenement.transaction_id, evenement.nature == "Annulation"))
     return Rapport(date_debut, date_fin, precision, tuple(types),
                    timezone.now().astimezone(FUSEAU_RAPPORT), categories, groupes, evenements, succursales,
-                   tuple(par_succursale))
+                   tuple(par_succursale), tuple(couts.values()))
 
 
 def _ajouter_ligne(feuille, valeurs):
@@ -352,6 +390,17 @@ def exporter_excel(rapport):
                                          evenement.employe, evenement.enregistrees, evenement.annulees, evenement.net, evenement.promotion_id,
                                          f"#{evenement.succursale_id} — {evenement.succursale}"])
         _mettre_en_forme(transactions)
+    if rapport.promotions:
+        promotions = classeur.create_sheet("Promotions")
+        _ajouter_ligne(promotions, ["Promotion", "Nom", "Succursale / sélection", "Régime", "Bonus accordés",
+                                   "Bonus annulés", "Bonus nets", "Équivalent théorique en cafés"])
+        for cout in rapport.promotions:
+            _ajouter_ligne(promotions, [cout.promotion_id, cout.nom, cout.succursale,
+                "Historique — bonus non applicables" if cout.historique else "Étampes communes",
+                None if cout.historique else cout.accordees, None if cout.historique else cout.annulees,
+                None if cout.historique else cout.net, None if cout.historique else cout.equivalent])
+            promotions.cell(promotions.max_row, 8).number_format = '0.00'
+        _mettre_en_forme(promotions)
     fichier = BytesIO()
     classeur.save(fichier)
     fichier.seek(0)

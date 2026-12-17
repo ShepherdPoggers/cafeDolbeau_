@@ -3,3 +3,13 @@
 {{ block.super }}
 {% if annulation_promotion %}<li><a href="{{ annulation_promotion }}" class="deletelink">Annuler la promotion</a></li>{% endif %}
 {% endblock %}
+{% block after_field_sets %}
+{{ block.super }}
+{% if applications_locales %}
+<fieldset class="module"><h2>Application actuelle par café</h2>
+<ul>{% for cafe, etat in applications_locales %}<li>{{ cafe }} : {{ etat }}</li>{% endfor %}</ul>
+<p><a href="{{ choix_local_url }}">Consulter ou créer un choix local pour une promotion limitée</a></p>
+<p>Un choix de récurrence suspend la promotion limitée pendant toute sa période, y compris les jours sans récurrence. Le choix se fige au premier achat dans le café.</p>
+</fieldset>
+{% endif %}
+{% endblock %}

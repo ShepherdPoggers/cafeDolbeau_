@@ -58,6 +58,18 @@
         {% endfor %}
         </details>
     </section>
+    <section aria-labelledby="titre-promotions">
+        <h2 id="titre-promotions">Coût des promotions</h2>
+        <p>Indépendant des types de cafés sélectionnés. Les bonus sont déduits à la date de leur annulation. L’équivalent théorique utilise le seuil enregistré lors de l’achat; il ne compte pas les cafés réellement consommés. Les lignes globales regroupent les cafés sélectionnés et ne s’ajoutent pas à leurs lignes individuelles.</p>
+        <div class="table-scroll"><table>
+            <thead><tr><th>Promotion</th><th>Café / sélection</th><th>Bonus accordés</th><th>Bonus annulés</th><th>Bonus nets</th><th>Équivalent théorique en cafés</th></tr></thead>
+            <tbody>{% for cout in rapport.promotions %}<tr>
+                <td>#{{ cout.promotion_id }} — {{ cout.nom }}</td><td>{{ cout.succursale }}</td>
+                {% if cout.historique %}<td colspan="4">Régime historique : bonus non applicables.</td>{% else %}
+                <td>{{ cout.accordees }}</td><td>{{ cout.annulees }}</td><td>{{ cout.net }}</td><td>{{ cout.equivalent|floatformat:2 }}</td>{% endif %}
+            </tr>{% empty %}<tr><td colspan="6">Aucune activité promotionnelle pour cette période.</td></tr>{% endfor %}</tbody>
+        </table></div>
+    </section>
     {% if rapport.precision == "transaction" %}
     <section aria-labelledby="titre-detail">
         <h2 id="titre-detail">Transactions et annulations</h2>

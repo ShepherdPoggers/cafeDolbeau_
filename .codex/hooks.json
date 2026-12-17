@@ -1,0 +1,17 @@
+{
+  "description": "Protection des environnements privés, migrations et ADR de Café Dolbeau.",
+  "hooks": {
+    "PreToolUse": [
+      {
+        "matcher": "*",
+        "hooks": [
+          {
+            "type": "command",
+            "command": "python3 \"$(git rev-parse --show-toplevel)/scripts/garde_agent.py\"",
+            "timeout": 10
+          }
+        ]
+      }
+    ]
+  }
+}

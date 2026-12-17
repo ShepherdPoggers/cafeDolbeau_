@@ -333,12 +333,16 @@ class PromotionsTests(TestCase):
         self.assertEqual(self.client.get(caisse, {"partiel": "promotion"}).json()["promotion_html"].strip(), "")
         self.assertEqual(self.client.post(url).status_code, 302)
 
-    def test_admin_reserve_au_proprietaire_et_post_forge_refuse(self):
+    def test_admin_ouvert_au_gerant_et_ancien_regime_reserve_au_proprietaire(self):
         url = reverse("admin:CafeDolbeau_promotion_add")
-        for acteur in (self.barista, self.gerant):
+        for acteur in (self.barista,):
             self.client.force_login(acteur)
             self.assertIn(self.client.get(url).status_code, (302, 403))
             self.assertIn(self.client.post(url, {"nom": "Forgée"}).status_code, (302, 403))
+        self.client.force_login(self.gerant)
+        self.assertEqual(self.client.get(url).status_code, 200)
+        self.assertIn(self.client.post(reverse("admin:CafeDolbeau_promotion_change", args=[self.promotion.pk]),
+                                       {"nom": "Forgée"}).status_code, (302, 403))
         self.client.force_login(self.proprietaire)
         self.assertEqual(self.client.get(url).status_code, 200)
         self.assertEqual(self.client.get(reverse("admin:CafeDolbeau_compteurpromotion_changelist")).status_code, 200)
@@ -347,7 +351,8 @@ class PromotionsTests(TestCase):
         self.client.force_login(self.proprietaire)
         demain = self.jour + timedelta(days=1)
         donnees = {"nom": "Demain", "cafes_pour_gratuite": 5, "date_debut": demain.isoformat(),
-                   "date_fin": demain.isoformat(), "succursales": [1], "_save": "Enregistrer"}
+                   "date_fin": demain.isoformat(), "succursales": [1], "_save": "Enregistrer",
+                   "frequence": "periode", "etampes_par_achat": 2}
         self.assertEqual(self.client.post(reverse("admin:CafeDolbeau_promotion_add"), donnees).status_code, 302)
         self.operation()
         donnees.update(nom=self.promotion.nom, cafes_pour_gratuite=3, date_debut=self.jour.isoformat(),
