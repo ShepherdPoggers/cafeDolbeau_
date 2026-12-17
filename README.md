@@ -14,6 +14,7 @@ Application Django pour gérer les clients, les achats de cafés, les cartes pr�
 - [Migration de la V1 à la V2 et comparaison des soldes](docs/migration.md)
 - [Retrospéction V1](docs/retrospection-V1.md)
 - [Retrospéction V2](docs/retrospection-V2.md)
+- [Rétrospection V3 — Devoir 5](docs/retrospection-V3.md)
 - [Migration](docs/migration.md)
 - [ADR](docs/adr)
 - [Utilisation de l'IA](AI-USAGE.md)

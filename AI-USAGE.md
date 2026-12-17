@@ -216,6 +216,26 @@ et le diff documentaire; aucune nouvelle exécution des tests applicatifs n’es
 nécessaire pour ce changement uniquement documentaire. La revue humaine reste
 à effectuer.
 
+### Rédaction de la rétrospection V3 — 17 décembre 2026
+
+- **Demande humaine :** rédiger la rétrospection en expliquant que le code
+  prenait déjà en compte une grande partie des besoins.
+- **Plan et rédaction par l'agent :** reprendre le format des rétrospectives
+  précédentes dans [docs/retrospection-V3.md](docs/retrospection-V3.md), comparer
+  les mécanismes de la V3 aux ajouts du Devoir 5 et ajouter un lien au README.
+  Le texte distingue les bases réutilisées des changements de règles nécessaires.
+- **Sources :** rétrospectives V1/V2, conception, ADR-0011 et ADR-0018 à 0020,
+  ainsi que le journal existant. Aucun résultat de test applicatif ni aucune
+  revue humaine supplémentaire ne sont attribués à cette rédaction.
+- **Revue humaine :** texte proposé à relire par l'équipe, notamment le bilan
+  rédigé à la première personne et la décision qu'elle changerait avec le recul.
+- **Validation documentaire :** liens des rétrospectives vérifiés par script
+  Python (4 liens, aucun manquant); `git diff --check` et
+  `git diff --cached --check` sans erreur. Les 20 tests de protection
+  (`python3 -m unittest discover -s scripts/tests -p test_protections.py -v`)
+  et `python3 scripts/verifier_fichiers_proteges.py` réussissent. La suite
+  applicative n'est pas relancée pour cette modification documentaire.
+
 ### Gabarit à copier pour le prochain changement
 
 **Statut : à compléter lors du prochain changement réel.**
