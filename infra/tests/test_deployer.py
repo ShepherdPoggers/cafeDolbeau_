@@ -37,6 +37,69 @@ class LauncherTests(unittest.TestCase):
         setting.assert_called_once_with('owner/repo', 'ACM_READY', 'true')
         self.assertEqual(deploy.load('owner/repo')['step'], 'done')
 
+    def failed_preparation(self):
+        return self.state(kind='initial', run=456, run_kind='apply', plan_run=123,
+                          approved_digest='b' * 64)
+
+    def failed_run(self, **changes):
+        return dict(status='completed', conclusion='failure', event='workflow_dispatch',
+                    head_branch='main', path='.github/workflows/deploy.yml', head_sha=SHA, **changes)
+
+    def test_replan_archives_progress_and_requires_new_plan_and_approval(self):
+        state = self.failed_preparation()
+        deploy.save(state)
+        with patch.object(deploy, 'command', return_value=json.dumps(self.failed_run())), \
+                patch.object(deploy, 'check_remote_workflow'), patch.object(deploy, 'confirm'), \
+                patch.object(deploy.suivi, 'launch') as launch:
+            result = deploy.replan_preparation(state)
+        self.assertEqual(json.loads((self.path.parent / result['previous_progress']).read_text()), state)
+        self.assertEqual(result['sha'], SHA)
+        self.assertFalse({'run', 'plan_run', 'approved_digest', 'run_kind'} & result.keys())
+        launch.assert_not_called()
+        with patch.object(deploy.suivi, 'launch', return_value=789) as launch, \
+                patch.object(deploy.suivi, 'main', return_value=0):
+            deploy.run_stage(result, 'prepare')
+        self.assertEqual([call.kwargs['apply'] for call in launch.call_args_list], [False, True])
+        self.assertEqual(launch.call_args.kwargs['plan_run_id'], 789)
+
+    def test_replan_rejects_cutover_unknown_dispatch_and_other_modes(self):
+        for changes in (dict(step='cutover'), dict(kind='rolling'), dict(dispatching=True),
+                        dict(run_kind='plan')):
+            state = self.failed_preparation() | changes
+            with self.subTest(changes=changes), patch.object(deploy, 'command') as command:
+                with self.assertRaises(ValueError):
+                    deploy.replan_preparation(state)
+                command.assert_not_called()
+        self.assertFalse(self.path.exists())
+
+    def test_replan_rejects_active_successful_or_unrelated_run(self):
+        for changes in (dict(status='in_progress'), dict(conclusion='success'),
+                        dict(head_sha='c' * 40), dict(path='other.yml')):
+            run = self.failed_run() | changes
+            with self.subTest(changes=changes), \
+                    patch.object(deploy, 'command', return_value=json.dumps(run)):
+                with self.assertRaises(ValueError):
+                    deploy.replan_preparation(self.failed_preparation())
+        self.assertFalse(self.path.exists())
+
+    def test_replan_refusal_keeps_failed_run_and_approval(self):
+        state = self.failed_preparation()
+        deploy.save(state)
+        with patch.object(deploy, 'command', return_value=json.dumps(self.failed_run())), \
+                patch.object(deploy, 'check_remote_workflow'), \
+                patch.object(deploy, 'confirm', side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                deploy.replan_preparation(state)
+        self.assertEqual(deploy.load('owner/repo'), state)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_replan_can_pin_reviewed_published_correction(self):
+        with patch.object(deploy, 'command', side_effect=[json.dumps(self.failed_run()),
+                     json.dumps({'sha': 'c' * 40})]), \
+                patch.object(deploy, 'check_remote_workflow'), patch.object(deploy, 'confirm'):
+            result = deploy.replan_preparation(self.failed_preparation(), 'main')
+        self.assertEqual(result['sha'], 'c' * 40)
+
     def test_failure_stops_sequence_and_reuses_same_run(self):
         state = self.state('cutover')
         with patch.object(deploy, 'confirm'), patch.object(deploy.suivi, 'launch', return_value=456) as launch, \

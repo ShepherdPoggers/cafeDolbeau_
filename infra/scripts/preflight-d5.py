@@ -11,7 +11,17 @@ from urllib.request import Request, urlopen
 def aws(*args):
     result = subprocess.run(['aws', *args, '--output', 'json'], capture_output=True, text=True)
     if result.returncode:
-        raise RuntimeError(f'Contrôle AWS impossible : {args[0]} {args[1]}.')
+        # Conserver seulement le code AWS, jamais les identifiants ni le message
+        # arbitraire complet renvoyé par une commande.
+        match = re.search(r'An error occurred \(([A-Za-z0-9_.-]+)\)', result.stderr or '')
+        code = match.group(1) if match else 'ErreurCLI'
+        hint = ''
+        if code in ('AccessDenied', 'AccessDeniedException', 'UnauthorizedOperation'):
+            hint = (' Vérifier les permissions du rôle GitHub et la mise à jour du bootstrap D5 '
+                    'après revue; ne pas modifier les protections du plan.')
+        elif code in ('ExpiredToken', 'ExpiredTokenException', 'InvalidClientTokenId'):
+            hint = ' La session AWS du job doit être renouvelée.'
+        raise RuntimeError(f'Contrôle AWS impossible : {args[0]} {args[1]} ({code}).{hint}')
     return json.loads(result.stdout)
 
 

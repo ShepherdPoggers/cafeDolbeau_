@@ -59,11 +59,71 @@ jusqu'au **22 décembre 2026 au minimum**; aucun arrêt automatique n'est prévu
    Python. Les tests requièrent Docker et PostgreSQL de test; aucun test ne
    doit viser RDS de production.
 
+### Mettre à jour le bootstrap D4 avant le premier plan D5
+
+Un push du code ne met pas à jour les permissions déjà installées dans AWS.
+Si la politique `terraform-and-deployment` n'a encore que les accès D4, utiliser
+le mode de préparation suivant. Le compte connecté doit pouvoir lire l'état
+bootstrap, calculer son plan et appeler IAM Access Analyzer.
+
+Si votre session de connexion CLI existe dans le profil `default`, créer le
+profil de compatibilité Terraform prévu au guide D4. Celui-ci appelle la
+session existante, sans copier de clé d'accès :
+
+```bash
+aws configure set credential_process 'aws configure export-credentials --profile default --format process' --profile cafedolbeau-bootstrap
+aws configure set region us-east-2 --profile cafedolbeau-bootstrap
+```
+
+Avec le bucket D4 **existant** (ne pas en créer un autre), préparer seulement
+le plan. Renseigner les identifiants du même dépôt que lors de l'amorçage D4 :
+
+```bash
+AWS_PROFILE=cafedolbeau-bootstrap python3 infra/scripts/bootstrap.py \
+  --state-bucket NOM_DU_BUCKET_D4_EXISTANT \
+  --region us-east-2 \
+  --repository PROPRIETAIRE/DEPOT \
+  --owner-id ID_PROPRIETAIRE_GITHUB \
+  --repository-id ID_DEPOT_GITHUB \
+  --plan-existing
+```
+
+Le script refuse l'absence d'état et un compte différent de celui du rôle D4.
+Il conserve une copie privée de l'état précédent et un plan unique sous
+`.deploy/bootstrap-IDENTIFIANT/`. Il n'appelle aucune création ou modification
+de bucket et n'applique aucune permission. Son garde-fou n'autorise que des
+mises à jour du rôle GitHub et de sa politique, sans changement de nom, de rôle
+cible ou de confiance OIDC; toute création/remplacement/suppression est refusée.
+Le plan JSON passe par `validate-policies.py` avant l'affichage du résultat.
+
+Conserver le chemin affiché et revoir le diff, les permissions complètes et
+le plan. Après validation humaine seulement, appliquer **ce fichier précis**
+avec le même profil :
+
+```bash
+AWS_PROFILE=cafedolbeau-bootstrap terraform -chdir=infra/bootstrap apply -input=false /CHEMIN/ABSOLU/DU/PLAN/bootstrap.tfplan
+```
+
+Un échec de validation n'autorise pas à appliquer le plan. Le mode historique
+sans `--plan-existing` sert à l'amorçage initial et ne doit pas être utilisé
+pour cette mise à jour D5. Une fois les permissions mises à jour, redémarrer
+uniquement les jobs en échec du plan distant; le lanceur peut alors reprendre
+son ID existant, sans supprimer `.deploy/parcours-d5.json`.
+
 La décision d'utiliser uniquement `production` est consignée dans
 l'[ADR-0023](adr/0023-ENVIRONNEMENT_PRODUCTION.md). L'ancien contrôle qui lisait
 `production-apply` n'est plus utilisé. Cet environnement n'a pas à être créé
 ni supprimé. La confirmation locale ne garantit pas un relecteur distinct
 techniquement imposé par GitHub; l'équipe conserve les preuves de sa revue.
+
+Un échec de `preflight-d5.py` sur `rds describe-db-engine-versions` ne signifie
+pas que PostgreSQL 17.9 est indisponible : l'appel peut être refusé avant
+de retourner les versions. Le code AWS est désormais conservé dans l'erreur,
+avec les détails arbitraires masqués. Si le code indique `AccessDenied`,
+vérifier la mise à jour du bootstrap D5 et les droits réels du rôle
+`cafedolbeau-github-production` avant de relancer. La politique locale inclut
+`rds:Describe*`; sa présence dans Git ne prouve pas son application sur AWS.
+Ne pas retirer le précontrôle ni supprimer l'état pour contourner ce refus.
 
 **Policy was NOT validated — manual review required before attachment.**
 Access Analyzer n'a pas été exécuté contre AWS pendant cette implémentation.
@@ -150,6 +210,45 @@ cette ancienne exécution avant toute adaptation, sans redéclencher un transfer
 Ne pas effacer la progression pour contourner une erreur.
 Après un échec réel de bascule, utiliser la procédure de récupération ci-dessous
 avec revue humaine; le script ne réimporte pas automatiquement une base.
+
+### Application de préparation partiellement réussie
+
+Une application Terraform échouée peut avoir créé des ressources et enregistré
+un nouvel état. Ne pas relancer l'ancien job d'application ni réutiliser son
+plan sauvegardé. Conserver l'état, la progression et toutes les ressources.
+
+Le journal du job `155511974634` (exécution `50403555572`) montre la création
+de la seconde EC2, du certificat et de ressources réseau, puis deux refus :
+
+- ALB : permission `ec2:ValidateSecurityGroupQuotasForInterface` manquante.
+  La politique bootstrap inclut désormais cette action, limitée à la région
+  configurée. Refaire `bootstrap.py --plan-existing`, attendre la validation
+  Access Analyzer, revoir le nouveau plan et appliquer ce fichier exact selon
+  la procédure ci-dessus. Ne pas réutiliser un ancien plan bootstrap.
+  [AWS documente cette permission dépendante](https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/managed-policies.html).
+- RDS : `FreeTierRestrictionError` refuse les sept jours de sauvegardes avec
+  le plan du compte. Les sept jours restent exigés par le code et la protection
+  du plan. L'équipe doit soit conserver cette décision et modifier elle-même
+  son plan AWS, soit décider explicitement d'une nouvelle rétention après
+  vérification de la limite autorisée. Ne pas désactiver les sauvegardes ou
+  affaiblir le contrôle du plan pour contourner l'erreur.
+
+Après résolution des deux blocages, revue humaine du diff et publication des
+corrections sur `main`, demander un **nouveau plan** :
+
+```bash
+python3 infra/scripts/deployer.py --replan-prepare --ref main
+```
+
+Cette option est limitée à l'étape `prepare` d'un parcours `initial` ou `fresh`.
+Elle vérifie que l'exécution enregistrée est terminée en échec, provient du
+workflow attendu sur `main` et correspond au SHA enregistré. Après confirmation
+`RECALCULER`, elle archive la progression dans un fichier distinct, retire
+l'ancienne approbation et reprend avec un nouveau plan calculé depuis l'état
+Terraform actuel. La revue et `APPLIQUER` restent obligatoires. Sans `--ref`,
+elle conserve le SHA précédent. Une exécution active, un résultat incertain
+ou une bascule déjà commencée sont refusés. Cette procédure ne supprime aucune
+ressource et ne transfère aucune donnée D4 pendant la préparation.
 
 Après un parcours terminé, la même commande demande le déploiement courant
 `rolling` de `main`. Pour une installation D5 existante sans progression locale :

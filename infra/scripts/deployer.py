@@ -9,6 +9,7 @@ import re
 import subprocess
 import tempfile
 from urllib.parse import quote
+import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 STATE = ROOT / '.deploy/parcours-d5.json'
@@ -137,6 +138,40 @@ def approve_plan(state, mode, opening):
         return approved_digest
 
 
+def replan_preparation(state, ref=None):
+    """Abandonner une approbation périmée, jamais l'état Terraform ni l'historique."""
+    if (not state or state.get('kind') not in ('initial', 'fresh')
+            or state.get('step') != 'prepare' or state.get('dispatching')
+            or state.get('run_kind') != 'apply' or not state.get('run')):
+        raise ValueError('Recalcul limité à une application de préparation en échec; '
+                         'pour une bascule, suivre la récupération du guide.')
+    repository = state['repository']
+    run = json.loads(command('gh', 'api', f'repos/{repository}/actions/runs/{state["run"]}'))
+    if (run.get('status') != 'completed' or run.get('conclusion') != 'failure'
+            or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main'
+            or run.get('path') != '.github/workflows/deploy.yml'
+            or run.get('head_sha') != state['sha']):
+        raise ValueError('Exécution distante non conforme ou encore active : aucun recalcul demandé.')
+    check_remote_workflow(repository)
+    sha = state['sha']
+    if ref:
+        sha = json.loads(command('gh', 'api', f'repos/{repository}/commits/{quote(ref, safe="")}'))['sha']
+        if not re.fullmatch(r'[a-f0-9]{40}', sha):
+            raise ValueError('SHA distant invalide.')
+    confirm(f'Préparation {state["run"]} en échec : conserver les ressources et recalculer\n'
+            f'un nouveau plan depuis l’état Terraform actuel, pour {sha} ?\n'
+            'Corrections relues et publiées, blocages AWS résolus ? L’ancienne approbation sera abandonnée.',
+            'RECALCULER')
+    archive = STATE.with_name(f'parcours-d5-before-replan-{uuid.uuid4().hex}.json')
+    with archive.open('x') as stream:
+        stream.write(json.dumps(state, indent=2) + '\n')
+    new_state = dict(repository=repository, sha=sha, kind=state['kind'], step='prepare',
+                     previous_progress=archive.name)
+    save(new_state)
+    print(f'Progression précédente conservée : {archive}. Nouveau plan à revoir.', flush=True)
+    return new_state
+
+
 def run_stage(state, mode, *, opening=False):
     """Plan, revue explicite, puis application du même paquet, avec reprise par ID."""
     if state.get('dispatching'):
@@ -205,6 +240,8 @@ def main(argv=None):
     parser.add_argument('--ref', help='Version distante (défaut : main); figée en SHA pour tout le parcours.')
     parser.add_argument('--repo', help='Dépôt explicite; sinon dépôt du clone sélectionné par GitHub CLI.')
     parser.add_argument('--mode', choices=('initial', 'fresh', 'rolling'), help='initial : transfert D4; fresh : sans D4; rolling : mise à jour.')
+    parser.add_argument('--replan-prepare', action='store_true',
+                        help='Après application de préparation en échec : archiver le suivi et demander un nouveau plan.')
     args = parser.parse_args(argv)
     repository = args.repo or suivi.configured_repo()
     repo_command = ['gh', 'repo', 'view', '--json', 'nameWithOwner']
@@ -214,13 +251,17 @@ def main(argv=None):
     os.environ['GH_REPO'] = repository
     print(f'Dépôt : {repository} ; configuration et secrets : production.', flush=True)
     state = load(repository)
+    if args.replan_prepare:
+        if args.mode:
+            raise ValueError('Le recalcul conserve le mode enregistré; ne pas fournir --mode.')
+        state = replan_preparation(state, args.ref)
     # Une première demande explicitement rejetée n'a jamais démarré : résoudre
     # de nouveau main après sa publication, sans réutiliser l'ancien SHA D4.
     if (state and state.get('dispatch_rejected') == 'unexpected_inputs' and state['step'] == 'prepare'
             and not state.get('run') and not state.get('plan_run')):
         state = None
     if state and (state['step'] != 'done' or state.get('run') or state.get('dispatching') or state.get('plan_run')):
-        if args.mode or args.ref:
+        if args.mode or (args.ref and not args.replan_prepare):
             raise ValueError('Parcours en cours : relancer sans --mode ni --ref pour suivre la même version.')
         if state.get('kind') == 'rolling':
             run_stage(state, 'rolling')

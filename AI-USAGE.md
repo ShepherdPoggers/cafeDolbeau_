@@ -9,6 +9,74 @@ Le README.MD à premièrement été écrit à la main puis retravailler par le l
 
 ## Devoir 5
 
+### D5 §4 — commit refusé pour deux ADR existants — 18 décembre 2026
+
+- **Signalement :** le hook Git refuse les modifications des ADR-0022 et
+  ADR-0023. Leur diff remplace uniquement le libellé `D5 §4` par `§5.4`.
+- **Correction :** retirer ces deux modifications de l'index sans changer
+  leurs fichiers locaux, puis indexer explicitement les autres corrections.
+  Les ADR historiques ne sont pas réécrits dans le commit; aucun hook n'est
+  désactivé. Ne pas utiliser `git add .` tant que ces modifications locales
+  restent présentes. Aucun commit ni push effectué par l'agent.
+
+### D5 §4 — préparation partielle, permission ALB et reprise — 18 décembre 2026
+
+- **Preuve :** l'équipe a approuvé le plan puis lancé l'application
+  `50403555572`. Le journal du job `155511974634`, consulté via GitHub,
+  montre des créations réussies (dont EC2 #2 et ACM), puis un refus ALB pour
+  `ec2:ValidateSecurityGroupQuotasForInterface` et un refus RDS
+  `FreeTierRestrictionError` sur la rétention de sept jours.
+- **Correction :** ajout de la seule action EC2 manquante dans la politique
+  limitée à la région. Option `--replan-prepare` pour vérifier l'échec distant,
+  archiver le suivi et demander un nouveau plan après échec partiel, avec
+  nouvelle revue et confirmation; refus pendant une bascule ou un run actif.
+  Aucun état Terraform, ressource ou historique supprimé.
+- **Décision en attente :** conserver les sept jours et changer le plan du
+  compte AWS, ou décider explicitement d'une autre rétention après vérification
+  des restrictions. La question a été présentée à l'équipe; aucune réponse ni
+  modification de cette décision n'est inventée. Protection RDS inchangée.
+- **Validation réelle :** 127 tests d'infrastructure (125 réussis, 2 ignorés),
+  20 tests de protection réussis, format Terraform conforme. Access Analyzer
+  tenté sur la politique candidate sans attachement : connexion au service
+  AWS Sign-In impossible, même hors bac à sable; politique non validée.
+  `terraform validate` échoue au démarrage du fournisseur, également hors
+  bac à sable. Le vérificateur des fichiers protégés refuse deux modifications
+  d'ADR déjà indexées avant cette intervention; l'agent ne les a pas touchées.
+  Revue humaine, validation IAM et nouveau plan restent à effectuer.
+
+### D5 §4 — préparation de la mise à jour IAM D4 — 18 décembre 2026
+
+- **Preuve transmise par l'équipe :** la liste des actions de la politique
+  `terraform-and-deployment` installée dans AWS n'inclut ni RDS, ALB, ACM ni
+  Access Analyzer; c'est la politique D4, alors que le code bootstrap D5 est
+  présent dans Git. Aucune politique gérée attachée n'a été inspectée.
+- **Correction et procédure :** mode `bootstrap.py --plan-existing` qui exige
+  le bucket/état D4 et le bon compte, sauvegarde cet état dans un dossier privé,
+  refuse création/suppression/remplacement et changement de confiance OIDC,
+  produit le plan sauvegardé puis lance la validation IAM avant sa revue.
+  L'application reste une commande distincte sur le plan exact après revue.
+- **Validation :** quatre tests ciblés (garde-fous, compte/état, absence de
+  mutation de bucket et d'application) réussis. Résultats complets et limites
+  dans `docs/validation-D5.md`. Aucun accès IAM modifié par l'agent et aucun
+  résultat Access Analyzer réel inventé; revue humaine à effectuer.
+
+### D5 §4 — diagnostic du premier plan distant — 18 décembre 2026
+
+- **Signalement :** le plan GitHub `50398458736` échoue après les tests.
+  Lecture du journal par le connecteur GitHub après échec réseau de la CLI.
+- **Constats :** runner actif, 371 tests Django et 11 JavaScript réussis,
+  contrôle proxy D5 réussi, Terraform valide et 9 tests Terraform réussis.
+  Le précontrôle échoue sur `rds describe-db-engine-versions`; son message
+  masquait le code AWS. Une permission RDS manquante est une hypothèse,
+  pas encore un refus AccessDenied confirmé.
+- **Correction :** le précontrôle restitue seulement le code AWS et des
+  indications ciblées pour permissions ou session expirée, sans imprimer
+  l'erreur arbitraire complète. Aucun droit IAM ni ressource AWS modifié.
+- **Reprise :** l'état local contient bien l'ID de cette exécution en échec;
+  aucune suppression de progression ni nouvelle demande effectuée par l'agent.
+  Revue humaine du diff à faire, puis diagnostic des permissions réellement
+  attachées au rôle avant de redemander un plan.
+
 ### D5 §4 — environnement `production` unique — 18 décembre 2026
 
 - **Décision humaine :** l'équipe choisit explicitement l'environnement

@@ -1,5 +1,79 @@
 # Validation du code D5 §4 — 18 décembre 2026
 
+## Complément — échec partiel de préparation et recalcul
+
+Journal réel : [application 50403555572](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50403555572),
+job `155511974634`. Des ressources ont été créées avant les erreurs : seconde
+EC2, certificat ACM et ressources réseau. ALB refuse une action EC2 dépendante;
+RDS refuse sept jours de rétention avec le plan gratuit du compte. Cela ne
+prouve ni une bascule, ni un RDS créé, ni un ALB fonctionnel. Aucun appel de
+déploiement n'a été lancé par l'agent.
+
+- `python3 -m unittest discover -s infra/tests -v` : **127 tests**, 125 réussis,
+  2 intégrations Docker ignorées. Les nouveaux cas vérifient l'action EC2 et
+  sa restriction de région, l'archivage du suivi, l'obligation d'un nouveau
+  plan et d'une nouvelle approbation, le changement explicite de SHA, le refus
+  d'une bascule, d'un dispatch incertain, d'un run actif ou étranger, ainsi
+  que la conservation du suivi quand l'opérateur refuse le recalcul.
+- `python3 -m unittest discover -s scripts/tests -p test_protections.py -v` :
+  **20 tests réussis**. `terraform -chdir=infra/bootstrap fmt -check` réussi.
+- `terraform -chdir=infra/bootstrap validate -no-color` : échec de démarrage
+  du fournisseur AWS, dans et hors bac à sable; aucune validation réussie
+  n'est déclarée pour cette correction Terraform.
+- IAM Access Analyzer tenté sur la politique candidate extraite du précédent
+  plan bootstrap avec l'action ajoutée : échec de connexion à AWS Sign-In,
+  dans et hors bac à sable. **Policy was NOT validated — manual review required
+  before attachment**. Refaire un plan bootstrap et sa validation sur le
+  poste authentifié, puis revoir le plan avant toute application distincte.
+- `python3 scripts/verifier_fichiers_proteges.py` : refus des modifications
+  déjà indexées de `docs/adr/0022-INSTALLATION_D5_NEUVE.md` et
+  `docs/adr/0023-ENVIRONNEMENT_PRODUCTION.md`, présentes avant l'intervention.
+  Aucun de ces ADR n'a été modifié par l'agent; résoudre ce point sans
+  contourner la protection avant publication. Contrôles des diffs réussis.
+
+La rétention de sept jours et les protections du plan restent inchangées,
+en attente d'une décision humaine sur la restriction du compte. La revue
+humaine du diff, la validation IAM réelle et les essais AWS de reprise restent
+à effectuer; les tests du lanceur utilisent des réponses GitHub simulées.
+
+## Complément — plan de mise à jour du bootstrap existant
+
+Le retour humain montre une politique installée sans actions RDS/ALB/ACM.
+`bootstrap.py --plan-existing` prépare maintenant un plan sans appliquer les
+droits ni modifier la configuration du bucket existant. La validation réelle
+Access Analyzer sera exécutée par cette commande sur le poste authentifié de
+l'équipe; aucun résultat AWS de validation n'est encore déclaré ici.
+
+- Suite `infra/tests` : **121 tests, 119 réussis et 2 ignorés**.
+- Nouveaux tests ciblés : **4 réussis**, couvrant l'absence de création ou
+  modification de bucket/application Terraform, l'état et le compte exigés,
+  les ressources autorisées et l'interdiction de modifier la confiance OIDC.
+- Tests de protection : **20 réussis**; vérificateur des fichiers protégés,
+  aide CLI et contrôles du diff réussis.
+- Aucun fichier Terraform ou applicatif modifié dans ce complément : pas de
+  relance de leurs suites. Aucun plan réel calculé ni permission attachée par
+  l'agent. Revue humaine du code, validation IAM réelle et revue du plan restent
+  à effectuer avant application distincte du fichier sauvegardé.
+
+## Complément — échec du précontrôle RDS et preuves CI observées
+
+Journal de l'exécution [50398458736](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50398458736),
+job `155494409834`, lu via le connecteur GitHub : runner `PcDeVraiGamer2`
+actif, **371 tests Django réussis**, **11 tests JavaScript réussis**, contrôle
+Nginx D5 réussi, `terraform validate` réussi et **9 tests Terraform réussis**.
+Ces résultats proviennent du runner de l'équipe, pas d'une réexécution locale
+par l'agent. Le précontrôle a ensuite échoué sur l'appel AWS
+`rds describe-db-engine-versions`; aucun plan ni application n'a été effectué.
+Le code AWS était masqué, donc AccessDenied n'est pas encore attesté.
+
+Après ajout du diagnostic masquant les détails mais conservant le code AWS :
+**117 tests d'infrastructure, 115 réussis et 2 ignorés**; **20 tests de
+protection réussis**; vérificateur des fichiers protégés et contrôles du diff
+réussis. Les tests couvrent les codes de permissions, session et throttling,
+avec un marqueur privé qui doit rester absent. Aucun changement IAM effectué,
+aucune nouvelle exécution distante déclenchée par l'agent. Revue humaine du
+diff et vérification des permissions réelles restent à réaliser.
+
 ## Complément — `production` unique et revue du plan dans le terminal
 
 Selon la nouvelle décision humaine (ADR-0023), le contrôle d'un second

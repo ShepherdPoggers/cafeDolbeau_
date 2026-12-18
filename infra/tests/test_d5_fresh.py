@@ -20,6 +20,17 @@ def module(name):
 
 
 class FreshStateTests(unittest.TestCase):
+    def test_aws_failure_identifies_permission_or_session_without_leaking_details(self):
+        preflight = module('preflight-d5')
+        for code, expected in [('AccessDenied', 'bootstrap D5'), ('ExpiredToken', 'renouvelée'),
+                               ('ThrottlingException', 'ThrottlingException')]:
+            response = Mock(returncode=1, stderr=f'An error occurred ({code}) when calling operation: private-marker')
+            with self.subTest(code=code), patch.object(preflight.subprocess, 'run', return_value=response):
+                with self.assertRaises(RuntimeError) as raised:
+                    preflight.aws('rds', 'describe-db-engine-versions')
+                self.assertIn(expected, str(raised.exception))
+                self.assertNotIn('private-marker', str(raised.exception))
+
     def test_empty_state_allowed_only_for_fresh_preparation(self):
         preflight = module('preflight-d5')
         preflight.check_state('fresh_prepare', {}, {})
