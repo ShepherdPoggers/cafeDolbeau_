@@ -6,6 +6,7 @@
 
 - [Implémentation](#implémentation)
   - [Structure du projet](#structure-du-projet)
+  - [Déploiement D5 : deux EC2, ALB et RDS](#déploiement-d5--deux-ec2-alb-et-rds)
   - [Déploiement AWS avec Cloudflare Tunnel et Nginx HTTPS](#déploiement-aws-avec-cloudflare-tunnel-et-nginx-https)
   - [Clients](#clients)
     - [Suppression d'un client](#suppression-dun-client)
@@ -71,7 +72,53 @@
 ```
 
 
+### Déploiement D5 : deux EC2, ALB et RDS
+
+La cible D5 remplace le tunnel par Cloudflare en proxy HTTPS devant un ALB AWS.
+Le certificat de l'ALB est géré par ACM et Cloudflare vérifie l'origine en mode
+Full (strict). Deux EC2 `t3.micro` utilisent les mêmes images construites par SHA;
+Nginx publie seulement 8080, accessible depuis le groupe de sécurité de l'ALB.
+Le groupe des EC2 peut accéder à RDS uniquement sur 5432. SSH est fermé après
+bascule; les opérations passent par SSM. La base est un RDS PostgreSQL 17
+Single-AZ privé, chiffré, avec sept jours de sauvegardes automatiques.
+
+Les sessions Django sont partagées dans RDS et la clé Django est commune aux
+deux instances. Chaque EC2 collecte ses statiques. `/healthz` exécute `SELECT 1`
+et retourne 503 si PostgreSQL est indisponible; Nginx adapte le Host des sondes
+ALB au domaine autorisé. Les migrations sont centralisées sur EC2 #1, sous
+verrou consultatif PostgreSQL, avec marqueur du SHA pour les reprises. Le
+coordinateur draine et met à jour une cible à la fois, attend sa santé ALB,
+puis passe à la suivante. Le schéma doit rester compatible pendant cette coexistence.
+
+Les secrets GitHub produisent un même `runtime.conf` privé distribué aux deux
+hôtes; le mot de passe RDS est une entrée Terraform éphémère en écriture seule.
+Le pipeline distingue préparation sans interruption D4, bascule avec écritures
+figées, puis rolling. Il conserve l'EC2 et les volumes D4, compare comptages et
+soldes avant/après restauration, puis les soldes après migrations. La maintenance
+reste active jusqu'à validation du domaine et réouverture explicitement confirmée.
+Les détails, procédures de récupération et preuves encore à recueillir sont
+dans le [guide D5](deploiement-D5.md) et l'[ADR-0021](adr/0021-DEPLOIEMENT_D5.md).
+Cette architecture est préparée dans le dépôt; son exécution AWS reste à vérifier.
+Le lanceur `infra/scripts/deployer.py` coordonne ces modes depuis le dépôt
+existant, fige le SHA et conserve l'étape et l'ID Actions pour reprendre le
+suivi. Il réutilise `production`; les validations de plan et les interventions
+DNS restent humaines, sans lecture de fichier de configuration privé.
+Selon l'[ADR-0023](adr/0023-ENVIRONNEMENT_PRODUCTION.md), seul `production`
+est utilisé : le lanceur affiche le plan, attend `APPLIQUER`, puis déclenche
+une exécution distincte liée au paquet sauvegardé par son ID et son empreinte.
+Le workflow vérifie provenance, version, options et configuration avant
+l'application. La confirmation locale ne remplace pas la revue humaine du cours.
+Le mode `fresh` installe D5 sans D4 : préparation sur état applicatif vide,
+deux EC2 t3.micro directement filtrées, vérification de la base RDS vide puis
+migrations et démarrage en maintenance. Les modes techniques `fresh_prepare`
+et `fresh` précèdent la même ouverture `rolling`. Ce parcours n'importe aucune
+donnée et ne remplace pas la preuve de transfert d'un D4 existant. Il complète
+l'architecture selon l'[ADR-0022](adr/0022-INSTALLATION_D5_NEUVE.md).
+
 ### Déploiement AWS avec Cloudflare Tunnel et Nginx HTTPS
+
+Cette section conserve l'architecture D4. Le déploiement cible D5 est décrit
+dans la section précédente et dans le [guide D5](deploiement-D5.md).
 
 Le déploiement AWS est défini dans
 [docker/compose.prod.yaml](../docker/compose.prod.yaml). Une seule instance EC2

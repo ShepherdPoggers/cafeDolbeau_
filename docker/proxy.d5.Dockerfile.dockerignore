@@ -1,0 +1,9 @@
+*
+!docker/
+docker/*
+!docker/proxy.d5.Dockerfile
+!docker/proxy.d5.Dockerfile.dockerignore
+!infra/
+infra/*
+!infra/nginx.d5.conf
+!infra/proxy-d5-entrypoint.sh

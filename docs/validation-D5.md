@@ -1,0 +1,209 @@
+# Validation du code D5 §4 — 18 décembre 2026
+
+## Complément — `production` unique et revue du plan dans le terminal
+
+Selon la nouvelle décision humaine (ADR-0023), le contrôle d'un second
+environnement est remplacé par une revue locale suivie d'une exécution
+d'application distincte. Les entrées suivantes décrivant cet ancien contrôle
+sont conservées comme historique.
+
+- `python3 -m unittest discover -s infra/tests -v` : **113 tests**, 111 réussis,
+  2 intégrations Docker ignorées. Les cas couvrent le refus de confirmation,
+  la reprise sans redéclenchement, l'affichage avant confirmation, l'absence
+  d'appel à un second environnement, les empreintes du binaire et du texte,
+  les changements de configuration/SHA/options et les exécutions étrangères,
+  échouées ou relancées. Un premier essai a révélé un défaut du test de lecture
+  YAML textuelle (confusion entre l'entrée et le job `apply`); son découpage a
+  été corrigé avant la suite réussie.
+- `python3 -m unittest discover -s scripts/tests -p test_protections.py -v` :
+  **20 tests réussis**; vérificateur des fichiers protégés réussi.
+- Syntaxe Python et YAML, `bash -n` des blocs du workflow, aides CLI,
+  `git diff --check` et `git diff --cached --check` : réussis.
+- Aucun fichier Terraform ou applicatif modifié pour ce complément : pas de
+  relance de Terraform ni de la suite Docker applicative. Aucun workflow réel,
+  déploiement AWS, configuration GitHub ou secret modifié par l'agent.
+
+Les tests d'approbation simulent GitHub et les artefacts. Le parcours distant
+doit être essayé après revue humaine et push sur `main`; cette validation
+locale n'atteste pas encore son exécution réelle.
+
+## Complément — diagnostic `production-apply`
+
+La suite d'infrastructure compte **106 tests : 104 réussis, 2 ignorés** après
+ajout des cas API 401/403/404, connexion et erreur inconnue. Les réponses
+arbitraires ne sont pas reproduites dans les messages; un marqueur privé est
+vérifié absent. Les **20 tests de protection**, le vérificateur de fichiers
+protégés et les deux contrôles `git diff --check` passent.
+
+La lecture réelle de l'environnement GitHub a été tentée dans le bac à sable,
+puis hors du bac à sable : connexion à `api.github.com` impossible dans les
+deux cas. Aucun diagnostic HTTP réel du compte n'a été obtenu; l'environnement
+absent reste une possibilité, pas un fait confirmé. Aucun déploiement déclenché.
+La suite applicative n'a pas été relancée pour ce diagnostic du lanceur.
+
+## Complément — installation neuve `fresh`
+
+- `python3 -m unittest discover -s infra/tests -v` : **105 tests**, 103 réussis,
+  2 intégrations Docker ignorées. Après suppression d'une dépendance de test
+  inutile à PyYAML, la suite ciblée `test_d5_fresh.py` a été relancée :
+  **13 tests réussis**. Les tests simulent AWS/GitHub et un client Docker;
+  ils ne constituent pas une création réelle d'infrastructure ou de base.
+- Nouveaux contrôles : état vide et modules imbriqués, refus d'un D4/D5
+  existant, protections EC2/EBS/RDS dans les nouvelles phases, absence d'import,
+  base vide/non vide/injoignable, migrations avant activation, maintenance et
+  ouverture explicitement confirmée, raccordement des phases dans le workflow.
+- `python3 -m unittest discover -s scripts/tests -p test_protections.py -v` :
+  **20 tests réussis**; `python3 scripts/verifier_fichiers_proteges.py` réussi.
+- `terraform fmt -check -recursive infra`, syntaxe Python/YAML, `bash -n`
+  des scripts et blocs du workflow, aide CLI, contrôles du diff : réussis.
+- Les nouveaux liens D5 sont vérifiés. Un contrôle global des liens a aussi
+  détecté une référence antérieure cassée dans `docs/conception.md` vers
+  `adr/0019-PROMOTIONS_CONFIGURABLES.md`, hors du changement d'installation.
+- `terraform -chdir=infra/app validate` et `terraform -chdir=infra/app test` :
+  échec de démarrage du fournisseur AWS local (handshake du plugin), également
+  après nouvelle tentative hors du bac à sable. Le nouvel essai Terraform
+  `fresh_preparation_is_micro_and_filtered` est ajouté mais n'est **pas déclaré
+  réussi**. Refaire `validate` et `test` sur le poste de l'équipe avant déploiement.
+
+Aucun fichier applicatif modifié dans ce complément, donc pas de relance de
+la suite applicative Docker. Aucun déploiement AWS réel effectué; revue humaine
+du diff, exécution du parcours et preuves de fonctionnement restent à réaliser.
+
+## Complément — lanceur unique et reprise
+
+- `python3 -m unittest discover -s infra/tests -v` : **91 tests**, 89 réussis,
+  2 intégrations Docker ignorées. Les nouveaux tests simulent GitHub : ordre
+  des phases, SHA constant, transmission des entrées, refus sans relecteur,
+  reprise du même ID après interruption/échec et refus de nouvelle demande
+  lorsque le résultat du dispatch est inconnu. Ils vérifient aussi le dépôt
+  courant, la résolution d'une référence distante et les noms des secrets.
+- `python3 -m unittest discover -s scripts/tests -p test_protections.py -v` :
+  **20 tests réussis**. `python3 scripts/verifier_fichiers_proteges.py` : réussi
+  (une première invocation avec le préfixe de chemin erroné `infra/` a échoué,
+  puis la commande correcte a été exécutée).
+- Aides CLI de `deployer.py` et `suivre-deploiement.py` : exécutées avec succès.
+  `git diff --check` et `git diff --cached --check` : réussis.
+- Le suivi historique ne lit plus de fichier privé pour sélectionner le dépôt;
+  ses tests ont été adaptés à ce changement explicite demandé par les consignes.
+  Le lanceur n'a été exécuté qu'en aide CLI ou avec des services simulés : aucune
+  variable GitHub ni ressource AWS réelle modifiée. Pas de changement applicatif
+  dans ce complément; la suite Docker applicative n'a pas été relancée.
+
+La revue humaine du nouveau diff et un essai réel du parcours restent à faire.
+
+## Complément — réutilisation de la configuration GitHub existante
+
+Après le retour de l'équipe, le workflow a été corrigé pour charger les
+variables dans les étapes des jobs `production`, sans copie vers le dépôt ni
+vers `production-apply`. Le job intermédiaire de revue ne requiert aucun
+secret et le job d'application reste dépendant de son succès.
+
+- `python3 -m unittest discover -s infra/tests -v` : **81 tests**, 79 réussis,
+  2 intégrations Docker ignorées. Les quatre nouveaux tests couvrent les valeurs
+  existantes, les valeurs optionnelles par défaut, l'export multiligne et la
+  dépendance du job d'application à la revue sans duplication des secrets.
+- `python3 -m unittest discover -s scripts/tests -p test_protections.py -v` :
+  **20 tests réussis**; `python3 scripts/verifier_fichiers_proteges.py` réussi.
+- `terraform fmt -check -recursive infra`, syntaxe Python et YAML, `bash -n`
+  des blocs du workflow, `git diff --check` et `git diff --cached --check` :
+  réussis. Aucun workflow réel ni déploiement AWS n'a été lancé.
+
+L'équipe a également transmis un bilan Docker avec Django `OK` et 11 tests
+JavaScript réussis, puis indiqué que les commandes Terraform proposées avaient
+fonctionné sur son poste. Ces résultats transmis ne sont pas une réexécution
+par l'agent et ne remplacent pas la revue humaine du nouveau diff.
+
+Les sections suivantes conservent les résultats de l'implémentation initiale.
+
+Ce compte rendu décrit les commandes réellement exécutées dans la session.
+Il ne constitue ni une revue humaine ni une preuve de déploiement AWS.
+
+## Résultats locaux
+
+| Commande | Résultat observé |
+| --- | --- |
+| `python3 -m unittest discover -s infra/tests -v` | 77 tests découverts : 75 réussis, 2 ignorés (intégrations Nginx D4 et D5 sur Docker, activées explicitement dans leurs parcours respectifs) |
+| `python3 -m unittest discover -s scripts/tests -p test_protections.py -v` | 20 tests réussis |
+| `python3 scripts/verifier_fichiers_proteges.py` | Réussi : anciens ADR et migrations préservés |
+| `terraform fmt -check -recursive infra` | Réussi |
+| `node --test src/CafeDolbeau/tests_js/*.test.cjs` | 2 fichiers de tests réussis, aucun échec |
+| `bash -n infra/app/user-data.sh infra/scripts/deploy-d5.sh infra/scripts/cutover-d5.sh` | Réussi |
+| `sh -n infra/proxy-d5-entrypoint.sh` | Réussi |
+| `git diff --check` et `git diff --cached --check` | Réussis; aucun fichier indexé |
+
+Les nouveaux tests d'infrastructure couvrent notamment le séquencement des
+cibles, l'arrêt après échec de migration ou de santé, le refus de toucher à
+l'EC2 source en préparation, les protections RDS, les secrets contenant des
+caractères spéciaux, la maintenance, la reprise de bascule, la revue du plan et
+les réponses HTTPS de mauvaise version ou mises en cache. La bascule est aussi
+exercée avec un faux Docker : cible non vide, restauration échouée, soldes
+différents et transfert réussi conservant sa sauvegarde.
+
+La première exécution de la suite historique a échoué dans cinq tests de suivi
+qui tentaient de lire la configuration privée du clone. Les permissions ont
+refusé l'accès; aucun contenu n'a été obtenu. Le défaut d'isolation des tests a
+été corrigé avec une racine temporaire; leurs assertions existantes ont été
+conservées. La suite complète a ensuite réussi comme indiqué ci-dessus.
+
+Une vérification Python par `ast.parse` des sources modifiées/ajoutées, une
+lecture syntaxique du workflow YAML, `bash -n` sur tous ses blocs `run`, et la
+résolution des liens locaux des nouveaux documents D5 ont également réussi.
+Ces contrôles statiques ne remplacent pas l'exécution GitHub Actions.
+
+## Django ciblé sans base de production
+
+Commande réellement exécutée avec l'interpréteur du venv existant :
+
+```bash
+DJANGO_LOAD_DOTENV=false SECRET_KEY=cle-fictive-pour-validation-locale CAFE_DB_ENGINE=sqlite CAFE_DB_PATH=:memory: .venv/bin/python src/manage.py test CafeDolbeau.test.test_d5_deployment CafeDolbeau.test.test_production --noinput -v 1
+```
+
+Résultat : **12 tests, 9 réussis et 3 ignorés** car ils exigent PostgreSQL.
+La session authentifiée partagée entre deux clients, la configuration TLS RDS,
+la désactivation de la lecture dotenv, les contrôles de santé et la configuration
+des secrets passent. Les trois tests de verrou réseau PostgreSQL sont écrits
+mais n'ont pas été exécutés ici. SQLite en mémoire n'est qu'une vérification
+complémentaire, pas un remplacement de la suite prescrite sur PostgreSQL.
+
+## Vérifications bloquées et preuves restantes
+
+La commande prescrite a été tentée, puis retentée avec demande d'escalade :
+
+```bash
+docker compose --env-file .env.example -f docker/compose.yaml --profile test run --build --rm tests
+```
+
+Les deux tentatives ont échoué : accès refusé au socket Docker. Aucun test
+Django/PostgreSQL de cette commande n'a démarré. Les tests réels de verrou
+PostgreSQL et Nginx D5 restent obligatoires sur un environnement disposant de
+Docker; le pipeline contient les commandes correspondantes.
+
+Commandes Terraform tentées :
+
+```bash
+terraform -chdir=infra/app init -backend=false -input=false -lockfile=readonly
+terraform -chdir=infra/app validate -no-color
+terraform -chdir=infra/app test -no-color
+terraform -chdir=infra/bootstrap validate -no-color
+```
+
+L'initialisation a échoué sur l'accès réseau au registre, y compris après
+demande d'escalade. Le fournisseur AWS déjà présent localement ne démarre pas
+(`Unrecognized remote plugin message`); les validations de schéma app/bootstrap
+et les tests Terraform sont donc **non validés**. La tentative escaladée de
+validation app a rencontré le même problème. Le contrôle de format a réussi.
+
+**Policy was NOT validated — manual review required before attachment.**
+Access Analyzer, les précontrôles du compte, l'application Terraform et les
+commandes SSM n'ont pas été exécutés contre AWS. Aucun secret ou fichier privé
+n'a été publié, aucun ancien ADR ni aucune migration versionnée n'a été modifié.
+
+La tentative de compléter `.env.example` a été refusée par son accès en lecture
+seule dans le profil de cette session. Les variables D5 et leurs exemples
+fictifs sont documentés dans le guide de déploiement D5.
+
+Restent à réaliser après revue humaine du diff : validations Terraform et IAM,
+suite Docker/PostgreSQL, déploiement effectif, comparaison réelle des données,
+configuration DNS/ACM, restauration RDS et preuve vidéo de continuité après
+arrêt d'une EC2. Suivre [le guide D5](deploiement-D5.md) et consigner les
+résultats réels dans le journal, sans compléter fictivement ces preuves.

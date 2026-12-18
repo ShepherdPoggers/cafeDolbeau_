@@ -1,5 +1,10 @@
 # Héberger Café Dolbeau depuis zéro, puis transférer PostgreSQL
 
+> **Historique D4.** Le pipeline actuel prépare le D5 avec ALB, deux EC2 et RDS.
+> Suivre [le guide D5](deploiement-D5.md) pour son utilisation. Les procédures
+> Tunnel, Certbot et base PostgreSQL en production ci-dessous décrivent le D4;
+> ne pas les réappliquer à une installation déjà basculée vers RDS.
+
 Ce guide s'adresse à une personne qui installe **sa propre copie du projet**, dans
 son compte AWS, avec son dépôt GitHub et son domaine. Suivre les sections dans
 l'ordre. Les commandes communes sont en **Bash**, jamais dans PowerShell sauf

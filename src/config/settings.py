@@ -20,7 +20,8 @@ from dotenv import load_dotenv
 BASE_DIR = Path(__file__).resolve().parent.parent
 
 # Compose lit le même fichier. Les variables du processus restent prioritaires.
-load_dotenv(BASE_DIR.parent / '.env', override=False)
+if os.environ.get('DJANGO_LOAD_DOTENV', 'true').lower() == 'true':
+    load_dotenv(BASE_DIR.parent / '.env', override=False)
 
 
 def env_bool(nom, defaut=False):
@@ -51,6 +52,7 @@ SECURE_PROXY_SSL_HEADER = ("HTTP_X_FORWARDED_PROTO", "https")
 SECURE_SSL_REDIRECT = env_bool("DJANGO_SECURE_SSL_REDIRECT")
 SECURE_REDIRECT_EXEMPT = [r"^healthz$"]
 SESSION_COOKIE_SECURE = env_bool("DJANGO_SESSION_COOKIE_SECURE")
+SESSION_ENGINE = 'django.contrib.sessions.backends.db'
 CSRF_COOKIE_SECURE = env_bool("DJANGO_CSRF_COOKIE_SECURE")
 SECURE_HSTS_SECONDS = int(os.environ.get("DJANGO_SECURE_HSTS_SECONDS", "0"))
 SECURE_HSTS_INCLUDE_SUBDOMAINS = env_bool("DJANGO_SECURE_HSTS_INCLUDE_SUBDOMAINS")
@@ -130,6 +132,11 @@ if CAFE_DB_ENGINE == 'postgresql':
             'PASSWORD': database_env('POSTGRES_PASSWORD'),
             'HOST': os.environ.get('POSTGRES_HOST', '127.0.0.1'),
             'PORT': os.environ.get('POSTGRES_PORT', '5432'),
+            'OPTIONS': ({
+                'sslmode': 'verify-full',
+                'sslrootcert': os.environ['POSTGRES_SSLROOTCERT'],
+                'connect_timeout': 5,
+            } if os.environ.get('POSTGRES_SSLROOTCERT') else {}),
         }
     }
 elif CAFE_DB_ENGINE == 'sqlite':

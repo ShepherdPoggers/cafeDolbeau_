@@ -1,0 +1,8 @@
+# Client applicatif historique connecté au conteneur DB D4, sans ouvrir son .env.
+services:
+  tools:
+    image: ${SOURCE_APP_IMAGE:?Image D4 requise}
+    network_mode: container:${SOURCE_DB_CONTAINER:?Conteneur PostgreSQL D4 requis}
+    environment:
+      POSTGRES_HOST: 127.0.0.1
+      POSTGRES_SSLROOTCERT: ''

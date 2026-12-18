@@ -108,7 +108,8 @@ resource "aws_iam_role_policy" "deploy" {
           "ec2:RunInstances", "ec2:TerminateInstances", "ec2:StopInstances", "ec2:StartInstances",
           "ec2:ModifyInstanceAttribute", "ec2:ModifyInstanceMetadataOptions", "ec2:ModifyInstanceCreditSpecification",
           "ec2:AssociateIamInstanceProfile", "ec2:ReplaceIamInstanceProfileAssociation", "ec2:DisassociateIamInstanceProfile",
-          "ec2:CreateTags", "ec2:DeleteTags"
+          "ec2:CreateTags", "ec2:DeleteTags",
+          "elasticloadbalancing:Describe*", "rds:Describe*", "acm:ListCertificates", "access-analyzer:ValidatePolicy"
         ]
         Condition = { StringEquals = { "aws:RequestedRegion" = var.region } }
       },
@@ -143,6 +144,42 @@ resource "aws_iam_role_policy" "deploy" {
       {
         Effect    = "Allow", Action = "iam:PassRole", Resource = local.instance_iam
         Condition = { StringEquals = { "iam:PassedToService" = "ec2.amazonaws.com" } }
+      },
+      {
+        Effect = "Allow"
+        Resource = ["arn:aws:elasticloadbalancing:${var.region}:${local.account}:loadbalancer/app/cafedolbeau/*",
+          "arn:aws:elasticloadbalancing:${var.region}:${local.account}:listener/app/cafedolbeau/*/*",
+        "arn:aws:elasticloadbalancing:${var.region}:${local.account}:targetgroup/cafedolbeau-app/*"]
+        Action = ["elasticloadbalancing:CreateLoadBalancer", "elasticloadbalancing:DeleteLoadBalancer",
+          "elasticloadbalancing:ModifyLoadBalancerAttributes", "elasticloadbalancing:SetSecurityGroups",
+          "elasticloadbalancing:SetSubnets", "elasticloadbalancing:CreateTargetGroup", "elasticloadbalancing:DeleteTargetGroup",
+          "elasticloadbalancing:ModifyTargetGroup", "elasticloadbalancing:ModifyTargetGroupAttributes",
+          "elasticloadbalancing:CreateListener", "elasticloadbalancing:ModifyListener", "elasticloadbalancing:DeleteListener",
+          "elasticloadbalancing:AddTags", "elasticloadbalancing:RemoveTags",
+        "elasticloadbalancing:RegisterTargets", "elasticloadbalancing:DeregisterTargets"]
+      },
+      {
+        Effect = "Allow"
+        Resource = ["arn:aws:rds:${var.region}:${local.account}:db:cafedolbeau-*",
+          "arn:aws:rds:${var.region}:${local.account}:subgrp:cafedolbeau",
+        "arn:aws:rds:${var.region}:${local.account}:snapshot:cafedolbeau-*"]
+        Action = ["rds:CreateDBInstance", "rds:ModifyDBInstance", "rds:CreateDBSubnetGroup", "rds:ModifyDBSubnetGroup",
+          "rds:AddTagsToResource", "rds:RemoveTagsFromResource", "rds:ListTagsForResource",
+        "rds:CreateDBSnapshot", "rds:RestoreDBInstanceToPointInTime"]
+      },
+      {
+        Effect = "Allow", Resource = "arn:aws:acm:${var.region}:${local.account}:certificate/*"
+        Action = ["acm:DescribeCertificate", "acm:GetCertificate", "acm:DeleteCertificate", "acm:AddTagsToCertificate",
+        "acm:RemoveTagsFromCertificate", "acm:ListTagsForCertificate"]
+      },
+      {
+        Effect    = "Allow", Resource = "*", Action = "acm:RequestCertificate"
+        Condition = { StringEquals = { "aws:RequestedRegion" = var.region } }
+      },
+      {
+        Effect    = "Allow", Resource = "arn:aws:iam::${local.account}:role/aws-service-role/*"
+        Action    = "iam:CreateServiceLinkedRole"
+        Condition = { StringEquals = { "iam:AWSServiceName" = ["elasticloadbalancing.amazonaws.com", "rds.amazonaws.com"] } }
       },
       {
         Effect   = "Allow", Action = "ssm:SendCommand"

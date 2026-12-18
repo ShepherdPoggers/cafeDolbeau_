@@ -9,6 +9,117 @@ Le README.MD à premièrement été écrit à la main puis retravailler par le l
 
 ## Devoir 5
 
+### D5 §4 — environnement `production` unique — 18 décembre 2026
+
+- **Décision humaine :** l'équipe choisit explicitement l'environnement
+  `production` existant, après proposition d'une revue dans le terminal.
+  [ADR-0023](docs/adr/0023-ENVIRONNEMENT_PRODUCTION.md) rédigé avant le changement.
+- **Implémentation :** deux exécutions par étape (plan puis application),
+  affichage du plan et confirmation `APPLIQUER`, paquet lié au SHA, options,
+  configuration et ID d'exécution par empreintes. Le contrôle de provenance
+  et les protections Terraform/IAM restent requis avant application. L'ancien
+  contrôle d'environnement de revue est remplacé conformément à la décision.
+- **Portée :** aucune configuration GitHub/AWS modifiée par l'agent; aucun
+  déploiement déclenché. La confirmation locale ne garantit pas un second
+  relecteur distinct; revue humaine du diff et du plan à consigner par l'équipe.
+- **Validation :** tests adaptés au nouveau mécanisme et cas d'altération,
+  refus, interruption et changement de configuration ajoutés; résultats
+  réels dans `docs/validation-D5.md`. Les entrées antérieures sont historiques.
+
+### D5 §4 — diagnostic de l'environnement de revue — 18 décembre 2026
+
+- **Retour humain :** le lancement `initial` s'arrête sur l'API
+  `production-apply` avec une erreur générique qui masque le diagnostic.
+- **Correction :** messages ciblés pour environnement absent/inaccessible,
+  authentification, droits/forfait et réseau; lien vers les réglages et
+  rappel qu'aucun secret n'est à recopier. Le contrôle de revue est conservé.
+- **Limite observée :** les deux essais de lecture API depuis l'agent, dont un
+  hors du bac à sable, échouent sur la connexion à `api.github.com`. L'absence
+  de l'environnement dans le compte n'est donc pas confirmée. Aucun réglage
+  GitHub ni déploiement AWS modifié; revue humaine du diff à faire.
+
+### D5 §4 — installation sans D4 — 18 décembre 2026
+
+- **Demande et décision humaines :** après explication de la dépendance au D4,
+  l'équipe demande d'ajouter le mode d'installation neuve. Décision consignée
+  avant l'implémentation dans l'[ADR-0022](docs/adr/0022-INSTALLATION_D5_NEUVE.md),
+  qui complète le parcours de transfert sans modifier l'ADR précédent.
+- **Implémentation :** choix `fresh` dans le lanceur, phases pipeline et
+  Terraform `fresh_prepare`/`fresh`, refus d'état D4/D5 existant, création
+  directement en t3.micro avec accès EC2 filtrés, contrôle de base vide puis
+  migrations uniques, maintenance jusqu'à validation DNS et ouverture explicite.
+  Les protections EC2/EBS/RDS et la revue du plan sont conservées.
+- **Limites :** backend/IAM, runner et configuration GitHub préalables; premier
+  compte via SSM et commande Django interactive, aucune donnée de démonstration.
+  Une installation neuve ne prouve pas le transfert B4 d'un D4 existant. Aucun
+  appel AWS de déploiement ni modification GitHub exécuté par l'agent.
+- **Validation et revue :** nouveaux tests sur les états existants, le refus
+  d'une base non vide/injoignable, l'ordre des migrations et l'absence d'import.
+  Résultats réels dans `docs/validation-D5.md`; revue humaine du diff à faire.
+
+### Lanceur unique D5 — 18 décembre 2026
+
+- **Demande humaine :** retrouver une commande qui déploie correctement depuis
+  le même dépôt, comme auparavant; conserver la configuration GitHub existante.
+- **Implémentation :** `infra/scripts/deployer.py` enchaîne les phases initiales
+  sur un SHA distant figé, suit les pipelines et conserve leur ID pour la
+  reprise; après bascule, propose le déploiement courant. Les variables et noms
+  de secrets sont vérifiés dans `production`, sans copie de secrets. Le suivi
+  historique expose aussi les entrées D5 et ne lit plus de fichier privé.
+- **Limites conservées :** bootstrap IAM et règles de revue préalables; revue
+  des plans et changements DNS guidés; arrêt sur échec ou dispatch incertain,
+  sans nouvelle tentative de transfert automatique. Aucun déploiement réel
+  lancé par l'agent. Revue humaine du diff à effectuer.
+- **Validation :** tests du parcours et des échecs ajoutés; résultats réellement
+  obtenus consignés dans `docs/validation-D5.md`.
+
+### Correction de la configuration GitHub D5 — 18 décembre 2026
+
+- **Retour humain :** l'équipe conteste la recopie des variables et rappelle
+  qu'elle réutilise le même dépôt et sa configuration existante.
+- **Correction :** les jobs de plan et d'application utilisent tous deux
+  `production`. Les variables sont chargées dans une étape, après activation de
+  cet environnement, puis transmises aux étapes suivantes par `GITHUB_ENV`.
+  Le job de revue dans `production-apply` ne requiert aucune recopie de variable
+  ou de secret et ne reçoit aucun accès AWS. Le sujet OIDC reste `production`.
+  Aucun secret ou paramètre GitHub réel n'a été lu ni modifié par l'agent.
+- **Revue humaine et vérification :** voir le complément du rapport de
+  validation; 81 tests d'infrastructure (79 réussis, 2 ignorés), 20 tests de
+  protection et les contrôles statiques passent. La revue humaine du nouveau
+  diff reste à faire.
+
+### D5 §4 — Deux EC2, ALB et RDS — 18 décembre 2026
+
+- **Besoins :** préparer dans le dépôt l'architecture et les preuves B1–B10,
+  sans modifier de ressource AWS. Conserver les données et les protections D4.
+- **Questions et décisions humaines :** l'équipe confirme l'annonce de correction
+  du D4; choisit Cloudflare en proxy devant ALB, les secrets GitHub existants,
+  des EC2 publiques filtrées et une maintenance pour le transfert. Elle a ensuite
+  explicitement demandé l'implémentation du plan détaillé proposé.
+- **Plan retenu :** conserver l'EC2/disque/VPC D4, ajouter une seconde EC2,
+  ALB/ACM et RDS privé; centraliser les migrations, déployer successivement,
+  comparer comptages et soldes, documenter restauration et vidéo. Décisions
+  consignées avant le code dans l'[ADR-0021](docs/adr/0021-DEPLOIEMENT_D5.md).
+- **Implémentation :** Terraform D5 avec préparation conservant D4, groupe cible
+  et RDS protégé; pipeline de plan sauvegardé et application après revue;
+  production D5 distincte des scripts historiques; configuration commune privée;
+  transfert vers une cible vide avec arrêt des écrivains, conservation du dump
+  et comparaisons; verrou PostgreSQL et marqueur de migration; drainage, contrôles
+  et reprise de bascule sans réimport. Maintenance conservée jusqu'à confirmation
+  du routage Cloudflare. Guide et scénario vidéo dans
+  [docs/deploiement-D5.md](docs/deploiement-D5.md).
+- **Correction pendant les vérifications :** cinq tests historiques de suivi
+  n'isolaient pas la racine du clone et ont tenté de lire sa configuration privée;
+  l'accès a été refusé par les permissions, aucun contenu n'a été obtenu.
+  Leur racine utilise maintenant un répertoire temporaire. Les assertions de
+  comportement existantes ont été conservées.
+- **Vérification :** résultats et limites dans
+  [docs/validation-D5.md](docs/validation-D5.md). Les tests Docker/PostgreSQL,
+  le fournisseur Terraform local et les preuves AWS ne sont pas déclarés réussis.
+- **Revue humaine du diff :** à faire. Aucun nom de relecteur, avis, commit de
+  revue ou résultat réel de bascule/restauration n'est inventé. Ajouter les SHA
+  d'implémentation et de correction après création des commits et revue.
+
 ### Méthode retenue
 
 Les consignes de l’agent sont versionnées dans [AGENTS.md](AGENTS.md), à relire à

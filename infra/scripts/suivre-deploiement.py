@@ -12,6 +12,7 @@ import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
 PREFIXES = ('Version : ', 'EC2 : ', 'DNS public EC2 : ', 'Application : ',
+            'Mode : ', 'ALB : ', 'RDS privé : ', 'Validation ACM ', 'Maintenance conservée ',
             'Santé HTTP : ', 'Transfert PostgreSQL depuis votre ordinateur ',
             'python3 infra/scripts/transferer-postgres.py ')
 
@@ -21,7 +22,8 @@ def summary_lines(log):
     lines = []
     for line in log.splitlines():
         fields = line.split('\t', 2)
-        if len(fields) != 3 or not fields[1].startswith('DNS EC2 : '):
+        if len(fields) != 3 or not (fields[1].startswith('DNS EC2 : ')
+                                   or fields[1] == 'Résumé et preuves restantes'):
             continue
         content = re.sub(r'^\S+Z\s+', '', fields[2])
         if content.startswith(PREFIXES):
@@ -30,23 +32,11 @@ def summary_lines(log):
 
 
 def configured_repo():
-    """Lire le dépôt explicite sans charger les secrets du .env dans le processus."""
-    value = os.environ.get('GH_REPO', '').strip()
-    if value:
-        return value
-    env_file = ROOT / '.env'
-    if env_file.is_file():
-        repository = ''
-        for line in env_file.read_text().splitlines():
-            match = re.fullmatch(r'\s*(?:export\s+)?GH_REPO\s*=\s*(.*)', line)
-            if match:
-                values = shlex.split(match.group(1), comments=True)
-                if len(values) > 1:
-                    raise ValueError('GH_REPO doit contenir un seul nom de dépôt.')
-                repository = values[0].strip() if values else ''
-        if repository:
-            return repository
-    return os.environ.get('CAFE_REPO', '').strip() or None
+    """Utiliser le dépôt exporté ou le choix GitHub CLI, sans lire de fichier privé."""
+    value = os.environ.get('GH_REPO', '').strip() or os.environ.get('CAFE_REPO', '').strip()
+    if value and not re.fullmatch(r'(?:[\w.-]+/)?[\w.-]+/[\w.-]+', value):
+        raise ValueError('GH_REPO doit contenir PROPRIETAIRE/DEPOT (hôte facultatif).')
+    return value or None
 
 
 def gh(*args, **kwargs):
@@ -68,12 +58,25 @@ def gh(*args, **kwargs):
             time.sleep(delay)
 
 
-def launch(ref):
+def launch(ref, *, mode=None, apply=False, confirm_open=False, resume_release=None,
+           plan_run_id=None, approved_digest=None):
     # Le titre unique évite de suivre le déploiement déclenché par un autre utilisateur.
     token = uuid.uuid4().hex
     title = f'Déployer sur EC2 · {ref} · {token}'
+    options = []
+    if mode is not None:
+        options += ['-f', f'mode={mode}']
+    if apply:
+        if not plan_run_id or not approved_digest:
+            raise ValueError('Application réservée à un plan relu : ID et empreinte approuvée requis.')
+        options += ['-f', 'apply=true']
+        options += ['-f', f'plan_run_id={plan_run_id}', '-f', f'approved_digest={approved_digest}']
+    if confirm_open:
+        options += ['-f', 'confirm_open=true']
+    if resume_release:
+        options += ['-f', f'resume_release={resume_release}']
     gh('workflow', 'run', 'deploy.yml', '--ref', 'main', '-f', f'ref={ref}',
-       '-f', f'suivi_id={token}', check=True)
+       '-f', f'suivi_id={token}', *options, check=True, capture_output=True, text=True)
     print(f'Déploiement demandé pour {ref}. Recherche de son exécution…', flush=True)
     deadline = time.monotonic() + 120
     while time.monotonic() < deadline:
@@ -96,17 +99,36 @@ def main(argv=None):
     parser.add_argument('--lancer', action='store_true',
                         help='Déclencher un nouveau déploiement puis suivre cette exécution.')
     parser.add_argument('--ref', help='Branche, tag ou SHA à déployer avec --lancer (défaut : main).')
+    parser.add_argument('--mode', choices=('prepare', 'cutover', 'rolling', 'fresh_prepare', 'fresh'))
+    parser.add_argument('--apply', action='store_true', help='Application après revue humaine du plan.')
+    parser.add_argument('--plan-run-id', type=int, help='Exécution réussie du plan relu.')
+    parser.add_argument('--approved-digest', help='Empreinte review.json du paquet relu.')
+    parser.add_argument('--confirm-open', action='store_true')
+    parser.add_argument('--resume-release', help='Identifiant de reprise de bascule déjà transférée.')
     args = parser.parse_args(argv)
     if args.lancer and args.run_id is not None:
         parser.error('--lancer ne peut pas être combiné avec un ID existant.')
     if args.ref is not None and not args.lancer:
         parser.error('--ref nécessite --lancer.')
+    if (args.mode or args.apply or args.confirm_open or args.resume_release or args.plan_run_id or args.approved_digest) and not args.lancer:
+        parser.error('Les options de déploiement nécessitent --lancer.')
+    if args.confirm_open and args.mode != 'rolling':
+        parser.error('--confirm-open nécessite --mode rolling.')
+    if args.resume_release and args.mode != 'cutover':
+        parser.error('--resume-release nécessite --mode cutover.')
+    if args.apply and (not args.plan_run_id or not args.approved_digest):
+        parser.error('--apply exige --plan-run-id et --approved-digest après revue.')
     repository = configured_repo()
     if repository:
         print(f'Dépôt GitHub : {repository}', flush=True)
     run_id = args.run_id
     if args.lancer:
-        run_id = launch(args.ref or 'main')
+        options = {}
+        if args.mode or args.apply or args.confirm_open or args.resume_release:
+            options = dict(mode=args.mode, apply=args.apply, confirm_open=args.confirm_open,
+                           resume_release=args.resume_release, plan_run_id=args.plan_run_id,
+                           approved_digest=args.approved_digest)
+        run_id = launch(args.ref or 'main', **options)
     if run_id is None:
         result = gh('run', 'list', '--workflow', 'deploy.yml', '--branch', 'main',
                     '--limit', '1', '--json', 'databaseId', capture_output=True,

@@ -1,0 +1,71 @@
+name: cafedolbeau_d5
+x-environment: &environment
+  DJANGO_SETTINGS_MODULE: config.settings
+  DJANGO_LOAD_DOTENV: 'false'
+  DJANGO_DEBUG: 'false'
+  SECRET_KEY: ${SECRET_KEY:?SECRET_KEY requis}
+  DJANGO_ALLOWED_HOSTS: ${PUBLIC_DOMAIN:?PUBLIC_DOMAIN requis},localhost,127.0.0.1
+  DJANGO_CSRF_TRUSTED_ORIGINS: https://${PUBLIC_DOMAIN}
+  DJANGO_SECURE_SSL_REDIRECT: 'false'
+  DJANGO_SESSION_COOKIE_SECURE: 'true'
+  DJANGO_CSRF_COOKIE_SECURE: 'true'
+  CAFE_DB_ENGINE: postgresql
+  POSTGRES_HOST: ${POSTGRES_HOST:?RDS requis}
+  POSTGRES_DB: cafe_dolbeau
+  POSTGRES_USER: cafe_dolbeau
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD requis}
+  POSTGRES_SSLROOTCERT: /app/certs/rds-ca.pem
+x-app: &app
+  image: cafe-dolbeau-app:${IMAGE_TAG:?IMAGE_TAG requis}
+  environment: *environment
+  volumes:
+    - ./rds-ca.pem:/app/certs/rds-ca.pem:ro
+    - staticfiles:/app/staticfiles
+services:
+  dbtools:
+    image: postgres:17.9-bookworm
+    profiles: [tools]
+    environment:
+      PGHOST: ${POSTGRES_HOST}
+      PGDATABASE: cafe_dolbeau
+      PGUSER: cafe_dolbeau
+      PGPASSWORD: ${POSTGRES_PASSWORD}
+      PGSSLMODE: verify-full
+      PGSSLROOTCERT: /certs/rds-ca.pem
+    volumes:
+      - ./rds-ca.pem:/certs/rds-ca.pem:ro
+      - ./evidence-counts.psql:/scripts/evidence-counts.psql:ro
+      - ${D5_BACKUP_DIR:-/opt/cafedolbeau/d5/backups}:/evidence
+  tools:
+    <<: *app
+    profiles: [tools]
+    command: [python, src/manage.py, check]
+  app:
+    <<: *app
+    restart: unless-stopped
+    healthcheck:
+      test: [CMD, python, docker/healthcheck.py]
+      interval: 10s
+      timeout: 5s
+      retries: 6
+      start_period: 15s
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '3'}
+  proxy:
+    image: cafe-dolbeau-proxy-d5:${IMAGE_TAG:?IMAGE_TAG requis}
+    environment:
+      PUBLIC_DOMAIN: ${PUBLIC_DOMAIN}
+      RELEASE_SHA: ${IMAGE_TAG}
+      D5_MAINTENANCE: ${D5_MAINTENANCE:-0}
+    ports: ['0.0.0.0:8080:8080']
+    volumes:
+      - staticfiles:/app/staticfiles:ro
+    depends_on:
+      app: {condition: service_healthy}
+    restart: unless-stopped
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '3'}
+volumes:
+  staticfiles:

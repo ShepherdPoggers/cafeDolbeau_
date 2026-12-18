@@ -21,8 +21,8 @@ class RepositorySelectionTests(unittest.TestCase):
         self.enterContext(patch.object(watch, 'ROOT', self.root))
         self.enterContext(patch.dict(os.environ, {}, clear=True))
 
-    def test_persistent_repo_is_used_in_all_deployment_calls(self):
-        (self.root / '.env').write_text('SECRET_KEY="unrelated secret"\nGH_REPO="Nyx-Akuma/cafeDolbeau_" # fork\n')
+    def test_exported_repo_is_used_in_all_deployment_calls(self):
+        self.enterContext(patch.dict(os.environ, {'GH_REPO': 'Nyx-Akuma/cafeDolbeau_'}))
         with patch.object(watch.uuid, 'uuid4', return_value=SimpleNamespace(hex='token')), \
                 patch.object(watch.subprocess, 'run', side_effect=[
                     None,
@@ -37,38 +37,50 @@ class RepositorySelectionTests(unittest.TestCase):
             self.assertNotIn('unrelated secret', str(call))
 
     def test_github_repo_takes_priority_over_legacy_guide_variable(self):
-        (self.root / '.env').write_text('GH_REPO=file/fork\n')
         with patch.dict(os.environ, {'GH_REPO': 'explicit/fork', 'CAFE_REPO': 'guide/fork'}):
             self.assertEqual(watch.configured_repo(), 'explicit/fork')
-        with patch.dict(os.environ, {'CAFE_REPO': 'guide/fork'}):
-            self.assertEqual(watch.configured_repo(), 'file/fork')
-        (self.root / '.env').write_text('GH_REPO=\n')
         with patch.dict(os.environ, {'CAFE_REPO': 'guide/fork'}):
             self.assertEqual(watch.configured_repo(), 'guide/fork')
 
     def test_no_explicit_repo_preserves_cli_default(self):
-        for content in [None, 'GH_REPO=\nSECRET_KEY=anything\n']:
-            with self.subTest(content=content):
-                if content is not None:
-                    (self.root / '.env').write_text(content)
-                with patch.object(watch.subprocess, 'run') as run:
-                    watch.gh('run', 'watch', '123')
-                self.assertEqual(run.call_args.args[0], ['gh', 'run', 'watch', '123'])
+        with patch.object(watch.subprocess, 'run') as run:
+            watch.gh('run', 'watch', '123')
+        self.assertEqual(run.call_args.args[0], ['gh', 'run', 'watch', '123'])
 
-    def test_export_and_comments_are_supported_without_loading_other_settings(self):
-        (self.root / '.env').write_text('SECRET_KEY="not a valid shell string\nexport GH_REPO=owner/fork # comment\n')
-        self.assertEqual(watch.configured_repo(), 'owner/fork')
+    def test_no_private_configuration_file_is_read(self):
+        with patch.object(Path, 'read_text', side_effect=AssertionError('Lecture interdite')):
+            self.assertIsNone(watch.configured_repo())
         self.assertNotIn('SECRET_KEY', os.environ)
 
     def test_invalid_repository_setting_stops_before_github_call(self):
-        (self.root / '.env').write_text('GH_REPO=owner/fork extra\n')
-        with patch.object(watch.subprocess, 'run') as run:
+        with patch.dict(os.environ, {'GH_REPO': 'owner/fork extra'}), \
+                patch.object(watch.subprocess, 'run') as run:
             with self.assertRaises(ValueError):
                 watch.main(['--lancer'])
         run.assert_not_called()
 
 
 class DeploymentSummaryTests(unittest.TestCase):
+    def setUp(self):
+        # Les tests de suivi ne doivent jamais consulter la configuration privée
+        # du clone réel, même lorsqu'ils simulent les appels GitHub.
+        folder = self.enterContext(tempfile.TemporaryDirectory())
+        self.enterContext(patch.object(watch, 'ROOT', Path(folder)))
+        self.enterContext(patch.dict(os.environ, {'GH_REPO': '', 'CAFE_REPO': ''}))
+
+    def test_d5_options_are_sent_to_workflow(self):
+        title = 'Déployer sur EC2 · immutable-sha · unique-token'
+        with patch.object(watch.uuid, 'uuid4', return_value=SimpleNamespace(hex='unique-token')), \
+                patch.object(watch, 'gh', side_effect=[
+                    None, SimpleNamespace(stdout=json.dumps([{'databaseId': 42, 'displayTitle': title}])),
+                ]) as gh:
+            self.assertEqual(watch.launch('immutable-sha', mode='rolling', apply=True, confirm_open=True,
+                                         plan_run_id=12, approved_digest='b' * 64), 42)
+        self.assertEqual(gh.call_args_list[0].args, (
+            'workflow', 'run', 'deploy.yml', '--ref', 'main', '-f', 'ref=immutable-sha',
+            '-f', 'suivi_id=unique-token', '-f', 'mode=rolling', '-f', 'apply=true',
+            '-f', 'plan_run_id=12', '-f', 'approved_digest=' + 'b' * 64, '-f', 'confirm_open=true'))
+
     def test_transient_log_error_is_retried(self):
         error = subprocess.CalledProcessError(1, 'gh', stderr='HTTP 502: Server Error')
         with patch.object(watch, 'configured_repo', return_value=None), \
@@ -121,7 +133,8 @@ class DeploymentSummaryTests(unittest.TestCase):
         sleep.assert_called_once_with(2)
 
     def test_invalid_launch_arguments_do_not_call_github(self):
-        for arguments in [['--lancer', '123'], ['--ref', 'feature/test']]:
+        for arguments in [['--lancer', '123'], ['--ref', 'feature/test'], ['--apply'],
+                          ['--lancer', '--confirm-open'], ['--lancer', '--mode', 'rolling', '--resume-release', 'x']]:
             with self.subTest(arguments=arguments), patch.object(watch, 'gh') as gh:
                 with self.assertRaises(SystemExit):
                     watch.main(arguments)

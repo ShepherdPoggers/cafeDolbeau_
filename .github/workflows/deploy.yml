@@ -1,190 +1,268 @@
 name: Déployer sur EC2
 run-name: 'Déployer sur EC2 · ${{ inputs.ref }} · ${{ inputs.suivi_id || github.run_number }}'
-
 on:
   workflow_dispatch:
     inputs:
       ref:
-        description: Branche, tag ou SHA à déployer
+        type: string
+        description: Branche, tag ou SHA à préparer
         required: true
         default: main
-        type: string
       suivi_id:
-        description: Identifiant de suivi du script local (facultatif)
-        required: false
-        default: ''
         type: string
-
+        description: Identifiant du script de suivi
+        default: ''
+      mode:
+        description: D4 (prepare/cutover), installation neuve (fresh_prepare/fresh) ou mise à jour (rolling)
+        type: choice
+        options: [prepare, cutover, rolling, fresh_prepare, fresh]
+        default: prepare
+      apply:
+        description: Appliquer un plan sauvegardé déjà relu (ID et empreinte obligatoires)
+        type: boolean
+        default: false
+      plan_run_id:
+        type: string
+        description: ID de l'exécution réussie ayant produit le plan relu
+        default: ''
+      approved_digest:
+        type: string
+        description: Empreinte review.json confirmée après lecture du plan
+        default: ''
+      confirm_open:
+        description: En rolling après cutover, confirmer DNS vérifié et réouverture des écritures
+        type: boolean
+        default: false
+      resume_release:
+        type: string
+        description: Bascule déjà transférée en échec seulement, identifiant SHA-run-tentative existant
+        default: ''
 permissions:
   contents: read
-
 concurrency:
   group: cafedolbeau-production
   cancel-in-progress: false
-
+env:
+  TF_IN_AUTOMATION: 'true'
+  TF_VAR_deployment_phase: ${{ inputs.mode }}
+  DEPLOY_MODE: ${{ inputs.mode }}
+  CONFIRM_OPEN: ${{ inputs.confirm_open }}
+  RESUME_RELEASE: ${{ inputs.resume_release }}
+  PLAN_RUN_ID: ${{ inputs.plan_run_id }}
+  APPROVED_DIGEST: ${{ inputs.approved_digest }}
+  REVIEW_REF: ${{ inputs.ref }}
 jobs:
-  deploy:
+  plan:
+    if: ${{ !inputs.apply }}
     runs-on: [self-hosted, linux, x64]
     environment: production
-    timeout-minutes: 90
+    timeout-minutes: 30
     permissions:
       contents: read
       id-token: write
-    env:
-      AWS_REGION: ${{ vars.AWS_REGION || 'us-east-2' }}
-      AWS_DEFAULT_REGION: ${{ vars.AWS_REGION || 'us-east-2' }}
-      AWS_ROLE_ARN: ${{ vars.AWS_ROLE_ARN }}
-      TF_STATE_BUCKET: ${{ vars.TF_STATE_BUCKET }}
-      TF_VAR_region: ${{ vars.AWS_REGION || 'us-east-2' }}
-      TF_VAR_ssh_allowed_cidrs: ${{ vars.SSH_ALLOWED_CIDRS }}
-      TF_VAR_ssh_public_key: ${{ vars.SSH_PUBLIC_KEY }}
-      TF_VAR_ssh_public_keys: ${{ vars.SSH_PUBLIC_KEYS || '[]' }}
-      TF_IN_AUTOMATION: 'true'
-      PUBLIC_DOMAIN: ${{ vars.PUBLIC_DOMAIN }}
-      LETSENCRYPT_EMAIL: ${{ vars.LETSENCRYPT_EMAIL }}
+      actions: read
+    outputs:
+      sha: ${{ steps.version.outputs.sha }}
     steps:
       - uses: actions/checkout@v4
         with:
           ref: ${{ inputs.ref }}
           persist-credentials: false
-
-      - name: Vérifier les paramètres
-        shell: bash
-        run: |
-          set -euo pipefail
-          for name in AWS_ROLE_ARN TF_STATE_BUCKET TF_VAR_ssh_allowed_cidrs PUBLIC_DOMAIN; do
-            if [ -z "${!name}" ]; then echo "Variable GitHub manquante : $name"; exit 1; fi
-          done
-          python3 - <<'PY'
-          import json, os
-          keys = json.loads(os.environ['TF_VAR_ssh_public_keys'])
-          if not isinstance(keys, list) or any(not isinstance(key, str) for key in keys):
-              raise SystemExit('SSH_PUBLIC_KEYS doit être une liste JSON de clés publiques.')
-          if not keys and not os.environ.get('TF_VAR_ssh_public_key', '').strip():
-              raise SystemExit('Configurer SSH_PUBLIC_KEYS ou SSH_PUBLIC_KEY dans GitHub.')
-          PY
-          echo "IMAGE_TAG=$(git rev-parse HEAD)" >> "$GITHUB_ENV"
-
-      - uses: docker/setup-buildx-action@v3
-
+      - id: version
+        run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - name: Charger la configuration production existante
+        env:
+          D5_CONFIG_JSON: ${{ toJSON(vars) }}
+        run: python3 infra/scripts/configure-d5.py
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.11.4
           terraform_wrapper: false
-
-      - name: Préparer et valider la configuration privée
-        env:
-          SECRET_KEY: ${{ secrets.SECRET_KEY }}
-          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
-          CLOUDFLARE_TUNNEL_TOKEN: ${{ secrets.CLOUDFLARE_TUNNEL_TOKEN }}
-          CLOUDFLARE_DNS_API_TOKEN: ${{ secrets.CLOUDFLARE_DNS_API_TOKEN }}
-        run: python3 infra/scripts/prepare-release.py
-
       - name: Vérifier les fichiers techniques
         run: |
           terraform fmt -check -recursive infra
-          bash -n infra/app/user-data.sh infra/scripts/deploy.sh
-          sh -n infra/proxy-entrypoint.sh
+          bash -n infra/app/user-data.sh infra/scripts/deploy-d5.sh infra/scripts/cutover-d5.sh
+          sh -n infra/proxy-d5-entrypoint.sh
           python3 -m unittest discover -s infra/tests -v
-
-      - name: Construire les images
+      - name: Vérifier Django, JavaScript et le proxy D5 isolés
         run: |
-          docker buildx build --platform linux/amd64 --load --target production -f docker/Dockerfile -t "cafe-dolbeau-app:$IMAGE_TAG" .
-          docker buildx build --platform linux/amd64 --load -f docker/proxy.prod.Dockerfile -t "cafe-dolbeau-proxy:$IMAGE_TAG" .
-          docker save "cafe-dolbeau-app:$IMAGE_TAG" "cafe-dolbeau-proxy:$IMAGE_TAG" | gzip -1 > .deploy/release/images.tar.gz
-          cd .deploy/release
-          sha256sum .env compose.yaml deploy.sh images.tar.gz tls.py tls.json cloudflare.ini cafedolbeau-tls.service cafedolbeau-tls.timer > SHA256SUMS
-
-      - name: Vérifier Nginx HTTPS dans un réseau isolé
-        run: TLS_DOCKER_TESTS=1 python3 -m unittest discover -s infra/tests -p test_tls_integration.py -v
-
+          docker compose --env-file .env.example -f docker/compose.yaml --profile test run --build --rm tests
+          D5_DOCKER_TESTS=1 python3 -m unittest discover -s infra/tests -p test_d5_proxy.py -v
       - uses: aws-actions/configure-aws-credentials@v4
         with:
-          role-to-assume: ${{ env.AWS_ROLE_ARN }}
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
           aws-region: ${{ env.AWS_REGION }}
-          role-session-name: github-production-${{ github.run_id }}
+      - name: Initialiser et vérifier l'état existant
+        run: |
+          umask 077
+          mkdir -p .deploy
+          terraform -chdir=infra/app init -input=false -lockfile=readonly -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="region=$AWS_REGION"
+          terraform -chdir=infra/app validate
+          terraform -chdir=infra/app test
+          terraform -chdir=infra/app output -json > .deploy/before.json
+          terraform -chdir=infra/app show -json > .deploy/state-before.json
+          chmod 0600 .deploy/state-before.json
+          python3 infra/scripts/preflight-d5.py
+      - name: Sauvegarder et contrôler le plan à revoir
+        env:
+          TF_VAR_rds_password: ${{ secrets.POSTGRES_PASSWORD }}
+        run: |
+          terraform -chdir=infra/app plan -input=false -lock-timeout=5m -out=../../.deploy/d5.tfplan
+          terraform -chdir=infra/app show -json ../../.deploy/d5.tfplan > .deploy/plan.json
+          python3 infra/scripts/check-plan.py "$DEPLOY_MODE" < .deploy/plan.json
+          python3 infra/scripts/validate-policies.py .deploy/plan.json
+          terraform -chdir=infra/app show -no-color ../../.deploy/d5.tfplan > .deploy/plan.txt
+          cat .deploy/plan.txt >> "$GITHUB_STEP_SUMMARY"
+      - name: Lier le plan à sa version et sa configuration
+        env:
+          REVIEW_REF: ${{ steps.version.outputs.sha }}
+          D5_CONFIG_JSON: ${{ toJSON(vars) }}
+        run: python3 infra/scripts/check-review-gate.py create
+      - uses: actions/upload-artifact@v4
+        with:
+          name: plan-d5
+          path: |
+            .deploy/d5.tfplan
+            .deploy/plan.txt
+            .deploy/review.json
+          retention-days: 1
+          include-hidden-files: true
+  approved:
+    if: inputs.apply
+    runs-on: [self-hosted, linux, x64]
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      sha: ${{ steps.review.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-d5
+          path: .deploy
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.plan_run_id }}
+      - name: Vérifier le paquet approuvé avant de choisir sa version
+        id: review
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 infra/scripts/check-review-gate.py verify
+  apply:
+    if: inputs.apply
+    needs: approved
+    runs-on: [self-hosted, linux, x64]
+    # Réutiliser les mêmes variables, secrets et sujet OIDC que le D4.
+    environment: production
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      id-token: write
+      actions: read
+    env:
+      IMAGE_TAG: ${{ needs.approved.outputs.sha }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: ${{ needs.approved.outputs.sha }}
+          persist-credentials: false
+      - name: Charger la configuration production existante
+        env:
+          D5_CONFIG_JSON: ${{ toJSON(vars) }}
+        run: python3 infra/scripts/configure-d5.py
+      - uses: actions/download-artifact@v4
+        with:
+          name: plan-d5
+          path: .deploy
+          github-token: ${{ github.token }}
+          run-id: ${{ inputs.plan_run_id }}
+      - name: Vérifier la revue et la configuration production inchangée
+        env:
+          GH_TOKEN: ${{ github.token }}
+          D5_CONFIG_JSON: ${{ toJSON(vars) }}
+        run: python3 infra/scripts/check-review-gate.py verify
+      - uses: hashicorp/setup-terraform@v3
+        with:
+          terraform_version: 1.11.4
+          terraform_wrapper: false
+      - uses: aws-actions/configure-aws-credentials@v4
+        with:
+          role-to-assume: ${{ vars.AWS_ROLE_ARN }}
+          aws-region: ${{ env.AWS_REGION }}
           role-duration-seconds: 7200
-
-      - name: Initialiser Terraform
-        working-directory: infra/app
+      - name: Initialiser sans recalculer le plan approuvé
         run: |
-          terraform init -input=false -lockfile=readonly -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="region=$AWS_REGION"
-          terraform validate
-          terraform test
-
-      - name: Planifier et protéger l’instance
-        working-directory: infra/app
+          umask 077
+          terraform -chdir=infra/app init -input=false -lockfile=readonly -backend-config="bucket=$TF_STATE_BUCKET" -backend-config="region=$AWS_REGION"
+          terraform -chdir=infra/app output -json > .deploy/before.json
+          terraform -chdir=infra/app show -json > .deploy/state-before.json
+          chmod 0600 .deploy/state-before.json
+          python3 infra/scripts/preflight-d5.py
+          terraform -chdir=infra/app show -json ../../.deploy/d5.tfplan > .deploy/plan.json
+          python3 infra/scripts/check-plan.py "$DEPLOY_MODE" < .deploy/plan.json
+          python3 infra/scripts/validate-policies.py .deploy/plan.json
+      - name: Préparer les images et la configuration communes
+        if: inputs.mode != 'prepare' && inputs.mode != 'fresh_prepare' && inputs.resume_release == ''
+        env:
+          SECRET_KEY: ${{ secrets.SECRET_KEY }}
+          POSTGRES_PASSWORD: ${{ secrets.POSTGRES_PASSWORD }}
         run: |
-          terraform plan -input=false -lock-timeout=5m -out=deployment.tfplan
-          terraform show -json deployment.tfplan | python3 ../scripts/check-plan.py
-
-      - name: Appliquer le plan sauvegardé
-        id: infrastructure
-        working-directory: infra/app
+          export POSTGRES_HOST=$(python3 -c 'import json; print(json.load(open(".deploy/before.json"))["rds_host"]["value"])')
+          python3 infra/scripts/prepare-d5.py
+          curl --fail --silent --show-error --proto '=https' --tlsv1.2 https://truststore.pki.rds.amazonaws.com/global/global-bundle.pem -o .deploy/d5/rds-ca.pem
+          docker buildx build --platform linux/amd64 --load --target production -f docker/Dockerfile -t "cafe-dolbeau-app:$IMAGE_TAG" .
+          docker buildx build --platform linux/amd64 --load -f docker/proxy.d5.Dockerfile -t "cafe-dolbeau-proxy-d5:$IMAGE_TAG" .
+          docker save "cafe-dolbeau-app:$IMAGE_TAG" "cafe-dolbeau-proxy-d5:$IMAGE_TAG" | gzip -1 > .deploy/d5/images.tar.gz
+          python3 - <<'PY'
+          import json, os, subprocess
+          from pathlib import Path
+          images = [f'cafe-dolbeau-app:{os.environ["IMAGE_TAG"]}', f'cafe-dolbeau-proxy-d5:{os.environ["IMAGE_TAG"]}']
+          values = {image: subprocess.check_output(['docker', 'image', 'inspect', '--format', '{{.Id}}', image], text=True).strip() for image in images}
+          Path('.deploy/d5/images.json').write_text(json.dumps(values))
+          Path('.deploy/d5/version.txt').write_text(os.environ['IMAGE_TAG'] + '\n')
+          PY
+          cd .deploy/d5
+          sha256sum runtime.conf compose.yaml source.yaml deploy-d5.sh cutover-d5.sh evidence-counts.psql rds-ca.pem images.tar.gz images.json version.txt > SHA256SUMS
+      - name: Transférer D4 vers RDS avant le changement EC2
+        if: inputs.mode == 'cutover'
         run: |
-          terraform apply -input=false deployment.tfplan
-          terraform output -json > ../../.deploy/outputs.json
+          cp .deploy/before.json .deploy/outputs.json
+          python3 infra/scripts/deploy-d5.py --mode cutover --transfer-only
+      - name: Appliquer exactement le plan approuvé
+        env:
+          TF_VAR_rds_password: ${{ secrets.POSTGRES_PASSWORD }}
+        run: |
+          terraform -chdir=infra/app apply -input=false ../../.deploy/d5.tfplan
+          terraform -chdir=infra/app output -json > .deploy/outputs.json
+      - name: Déployer successivement les deux instances
+        if: inputs.mode != 'prepare' && inputs.mode != 'fresh_prepare'
+        run: python3 infra/scripts/deploy-d5.py --mode "$DEPLOY_MODE"
+      - name: Vérifier HTTPS, la version et le cache
+        if: inputs.mode != 'prepare' && inputs.mode != 'fresh_prepare'
+        run: python3 infra/scripts/verify-d5.py
+      - name: Résumé et preuves restantes
+        run: |
           python3 - <<'PY'
           import json, os
-          outputs = json.load(open('../../.deploy/outputs.json'))
-          with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
-              output.write(f"public_dns={outputs['public_dns']['value']}\n")
+          from pathlib import Path
+          outputs = {k: v['value'] for k, v in json.loads(Path('.deploy/outputs.json').read_text()).items()}
+          lines = [f"Mode : {os.environ['DEPLOY_MODE']}", f"Version : {os.environ['IMAGE_TAG']}",
+                   f"EC2 : {outputs['instance_ids']}", f"ALB : {outputs['alb_dns']}",
+                   f"RDS privé : {outputs['rds_host']}", f"Application : https://{os.environ['PUBLIC_DOMAIN']}",
+                   f"Validation ACM (CNAME DNS only) : {outputs['certificate_dns_records']}"]
+          if os.environ['DEPLOY_MODE'] in ('cutover', 'fresh'):
+              lines.append('Maintenance conservée : vérifier Cloudflare puis lancer rolling avec confirm_open=true.')
+          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as out:
+              out.write('\n\n'.join(lines) + '\n')
+          print('\n'.join(lines))
           PY
-
-      - name: Transférer et déployer via SSM
-        run: python3 infra/scripts/deploy-ssm.py
-
-      - name: Vérifier les accès publics
-        run: |
-          ip=$(python3 -c 'import json; print(json.load(open(".deploy/outputs.json"))["public_ip"]["value"])')
-          curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --max-time 10 "http://$ip/healthz" > /dev/null
-          location=$(curl --silent --show-error --max-time 10 -o /dev/null -w '%{redirect_url}' "http://$ip/")
-          test "$location" = "https://$PUBLIC_DOMAIN/"
-          # Joindre EC2 directement, tout en vérifiant le certificat avec le nom public.
-          # Ne pas suivre la redirection : sa destination passe ensuite par le tunnel.
-          headers=$(mktemp)
-          status=$(curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --max-time 10 \
-            --noproxy '*' --resolve "$PUBLIC_DOMAIN:443:$ip" \
-            --dump-header "$headers" -o /dev/null -w '%{http_code}' \
-            "https://$PUBLIC_DOMAIN/connexion/?next=/")
-          test "$status" = 308
-          location=$(awk 'tolower($1) == "location:" {sub(/\r$/, "", $2); print $2}' "$headers")
-          rm -f "$headers"
-          test "$location" = "https://$PUBLIC_DOMAIN/connexion/?next=/"
-          curl --fail --silent --show-error --retry 12 --retry-all-errors --retry-delay 5 --max-time 10 "https://$PUBLIC_DOMAIN/healthz" > /dev/null
-
-      - name: 'DNS EC2 : ${{ steps.infrastructure.outputs.public_dns }}'
-        run: |
-          python3 - <<'PY'
-          import json, os
-          outputs = json.load(open('.deploy/outputs.json'))
-          dns = outputs['public_dns']['value']
-          host = f"ubuntu@{dns}"
-          command = (
-              f"python3 infra/scripts/transferer-postgres.py --host {host} "
-              f"--confirm-host {host} --identity ~/.ssh/cafedolbeau"
-          )
-          for line in (
-              f"Version : {os.environ['IMAGE_TAG']}",
-              f"EC2 : {outputs['instance_id']['value']}",
-              f"DNS public EC2 : {dns}",
-              f"Application : https://{os.environ['PUBLIC_DOMAIN']}",
-              f"Santé HTTP : http://{outputs['public_ip']['value']}/healthz",
-              'Transfert PostgreSQL depuis votre ordinateur (remplace les données du site) :',
-              command,
-          ):
-              print(line)
-          with open(os.environ['GITHUB_STEP_SUMMARY'], 'a') as summary:
-              summary.write(f"Version : `{os.environ['IMAGE_TAG']}`\n\n")
-              summary.write(f"EC2 : `{outputs['instance_id']['value']}`\n\n")
-              summary.write(f"DNS public EC2 : `{dns}`\n\n")
-              summary.write(f"Application : https://{os.environ['PUBLIC_DOMAIN']}\n\n")
-              summary.write(f"Santé HTTP : http://{outputs['public_ip']['value']}/healthz\n\n")
-              summary.write('Transfert PostgreSQL depuis votre ordinateur '
-                            '(remplace les données du site) :\n\n')
-              summary.write(f"```bash\n{command}\n```\n")
-          PY
-
-      - name: Effacer les fichiers privés du runner
+      - name: Retirer la configuration privée du runner
         if: always()
-        run: rm -rf .deploy infra/app/deployment.tfplan
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          Path('.deploy/d5/runtime.conf').unlink(missing_ok=True)
+          PY

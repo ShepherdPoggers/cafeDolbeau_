@@ -4,6 +4,7 @@
 .codex
 .aws
 .deploy
+**/runtime.conf
 .ssh
 **/*.pem
 **/*.key

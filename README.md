@@ -31,6 +31,32 @@ Les dépendances sont fixées dans `requirements.txt`, notamment Django 5.2.17. 
 
 ## Démarrage de production V3
 
+**Déploiement AWS D5 :** suivre le [guide ALB, deux EC2 et RDS](docs/deploiement-D5.md).
+Après les prérequis d'accès du guide, lancer le parcours dans le même dépôt :
+
+```bash
+python3 infra/scripts/deployer.py
+```
+
+Il réutilise `production`, suit les pipelines et conserve sa progression pour
+reprendre avec la même commande. Au premier lancement, choisir `initial` pour
+la bascule D4 → D5, `fresh` pour une installation sans D4, ou `rolling` si D5
+est déjà en service. Pour installer directement sans D4 :
+
+```bash
+python3 infra/scripts/deployer.py --mode fresh
+```
+
+Le backend/IAM, le runner et la configuration GitHub restent requis.
+La revue des plans
+et les deux interventions DNS Cloudflare restent guidées et humaines.
+
+Le pipeline propose `prepare`, `cutover`, `rolling`, `fresh_prepare` et `fresh`; par défaut il produit
+uniquement un plan. Le lanceur affiche ensuite ce plan et demande `APPLIQUER`
+avant de déclencher son application, toujours dans `production`. Aucun déploiement AWS n'est attesté
+par la seule présence de ce code. Les commandes Docker ci-dessous concernent
+la pile locale avec PostgreSQL en conteneur.
+
 ```bash
 cp .env.example .env
 docker compose up --build
@@ -51,8 +77,8 @@ docker compose down
 Les données PostgreSQL sont conservées dans les volumes. Ne pas ajouter `-v` :
 cette option supprime les volumes et leurs données.
 
-Pour une installation indépendante sur AWS, suivre la
-[procédure complète d'hébergement depuis zéro](docs/deploiement.md) :
+Pour comprendre l'installation historique D4 sur AWS, consulter la
+[procédure d'hébergement D4](docs/deploiement.md) :
 préparation Linux, Windows ou macOS, clés et secrets GitHub, runner local,
 déploiement du site puis transfert de PostgreSQL. Le déploiement AWS prépare un
 certificat Let’s Encrypt pour Nginx avec renouvellement automatique ; suivre la
@@ -64,11 +90,12 @@ les migrations automatiques, la création du premier compte, l’import SQLite V
 le changement de domaine et le développement séparé. Les procédures V1/V2 plus bas
 concernent les versions historiques et leurs données de démonstration.
 
-Pour transférer PostgreSQL local directement vers EC2 sans passer les données par
-GitHub, suivre la [procédure de transfert PostgreSQL](docs/deploiement.md#9-préparer-puis-transférer-la-vraie-base-locale).
+Le [transfert PostgreSQL local vers EC2](docs/deploiement.md#9-préparer-puis-transférer-la-vraie-base-locale)
+est une procédure historique D4. Pour D5, utiliser la bascule D4 → RDS du nouveau
+guide; ne pas utiliser ce transfert historique pour remplacer la base RDS.
 
-Pour suivre le dernier déploiement de `main` puis afficher son résumé dans le
-terminal (DNS EC2, liens et commande de transfert), avec GitHub CLI connecté :
+Pour suivre le dernier pipeline de `main` puis afficher son résumé dans le
+terminal (version, EC2, ALB et RDS), avec GitHub CLI connecté :
 
 ```bash
 python3 infra/scripts/suivre-deploiement.py
@@ -77,20 +104,24 @@ python3 infra/scripts/suivre-deploiement.py
 Ajouter un identifiant pour consulter une exécution précise, par exemple
 `python3 infra/scripts/suivre-deploiement.py 44809435792`.
 
-Pour déclencher un nouveau déploiement, suivre cette exécution et afficher son
+Pour demander un nouveau plan de préparation D5, suivre cette exécution et afficher son
 résumé dans la même console :
 
-Renseigner d'abord `GH_REPO=PROPRIETAIRE/DEPOT` dans le `.env` local pour cibler
-votre fork à chaque lancement. Une variable `GH_REPO` exportée est prioritaire
-sur ce fichier ; `CAFE_REPO` exportée sert de repli si `GH_REPO` n'est pas défini.
-Sans dépôt explicite, le script
-utilise le dépôt par défaut de GitHub CLI (`gh repo set-default`).
+Le suivi utilise le dépôt du clone sélectionné par GitHub CLI
+(`gh repo set-default`), ou `GH_REPO` exportée (`CAFE_REPO` en repli).
+Il ne lit aucun fichier de configuration privé.
 
 ```bash
 python3 infra/scripts/suivre-deploiement.py --lancer
 ```
 
 Ajouter `--ref NOM_BRANCHE_TAG_OU_SHA` pour déployer une autre version que `main`.
+Sans autre option, `--lancer` conserve `mode=prepare` et `apply=false`.
+Les options `--mode prepare|cutover|rolling|fresh_prepare|fresh`, `--apply`, `--confirm-open` et
+`--resume-release IDENTIFIANT` exposent les entrées avancées du pipeline.
+`--apply` exige aussi `--plan-run-id ID` et `--approved-digest EMPREINTE` du
+paquet effectivement relu; aucune application directe sans plan n'est permise.
+Préférer `deployer.py` pour le parcours guidé complet.
 Le workflow est toujours chargé depuis `main` ; les modifications du workflow et
 du script doivent donc être poussées avant la première utilisation de `--lancer`.
 Le runner autohébergé doit être en ligne. Sans `--lancer`, le script consulte
@@ -101,7 +132,7 @@ en parallèle. Les modifications locales non poussées ne sont pas déployées.
 Tous les tests Django et JavaScript, avec un PostgreSQL isolé :
 
 ```bash
-docker compose --profile test run --build --rm tests
+docker compose --env-file .env.example -f docker/compose.yaml --profile test run --build --rm tests
 ```
 
 Dans les rapports, la synthèse et le détail des totaux présentent chaque

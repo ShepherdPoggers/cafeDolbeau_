@@ -53,6 +53,7 @@ resource "aws_security_group" "main" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "http" {
+  count             = var.deployment_phase == "prepare" ? 1 : 0
   security_group_id = aws_security_group.main.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "tcp"
@@ -61,6 +62,7 @@ resource "aws_vpc_security_group_ingress_rule" "http" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "https" {
+  count             = var.deployment_phase == "prepare" ? 1 : 0
   security_group_id = aws_security_group.main.id
   cidr_ipv4         = "0.0.0.0/0"
   ip_protocol       = "tcp"
@@ -69,7 +71,7 @@ resource "aws_vpc_security_group_ingress_rule" "https" {
 }
 
 resource "aws_vpc_security_group_ingress_rule" "ssh" {
-  for_each          = var.ssh_allowed_cidrs
+  for_each          = var.deployment_phase == "prepare" ? var.ssh_allowed_cidrs : toset([])
   security_group_id = aws_security_group.main.id
   cidr_ipv4         = each.value
   ip_protocol       = "tcp"
@@ -80,7 +82,9 @@ resource "aws_vpc_security_group_ingress_rule" "ssh" {
 resource "aws_vpc_security_group_egress_rule" "outbound" {
   security_group_id = aws_security_group.main.id
   cidr_ipv4         = "0.0.0.0/0"
-  ip_protocol       = "-1"
+  ip_protocol       = var.deployment_phase == "prepare" ? "-1" : "tcp"
+  from_port         = var.deployment_phase == "prepare" ? null : 443
+  to_port           = var.deployment_phase == "prepare" ? null : 443
 }
 
 resource "aws_key_pair" "ssh" {
@@ -174,7 +178,7 @@ resource "aws_iam_instance_profile" "main" {
 
 resource "aws_instance" "main" {
   ami                         = data.aws_ami.ubuntu.id
-  instance_type               = "t3.small"
+  instance_type               = var.deployment_phase == "prepare" ? "t3.small" : "t3.micro"
   subnet_id                   = aws_subnet.public.id
   vpc_security_group_ids      = [aws_security_group.main.id]
   key_name                    = aws_key_pair.ssh.key_name
