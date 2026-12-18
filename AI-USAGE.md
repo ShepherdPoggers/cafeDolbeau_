@@ -9,6 +9,43 @@ Le README.MD à premièrement été écrit à la main puis retravailler par le l
 
 ## Devoir 5
 
+### D5 §4 — test D4 hérité pendant le plan de bascule — 18 décembre 2026
+
+- **Preuves observées :** HTTPS est créé dans `50410911029`; le plan de
+  bascule `50411058554` échoue dans `terraform test`, avant tout transfert
+  ou application. Journal GitHub du job `155537316929` : test D4 attendant
+  t3.small et ports 80/443, mais héritant de la phase `cutover`. Les erreurs
+  d'index viennent des règles D4 absentes dans cette phase, conformément au D5.
+- **Correction :** phase `prepare` explicitement définie dans les variables
+  des tests, sans retirer les assertions D4. Scénario `cutover` explicite
+  ajouté à côté des scénarios D5 déjà présents. Aucun comportement déployé
+  ni contrôle du plan n'est changé pour faire passer les tests.
+- **Reprise :** `--retry-plan --ref main` vérifie le run et ses jobs, refuse
+  toute application exécutée ou incertaine, archive le suivi et reprend la
+  même étape avec un nouveau SHA publié et un nouveau plan à revoir. Aucune
+  progression réelle modifiée par l'agent, aucune relance AWS/GitHub effectuée.
+- **Décision humaine conservée :** après discussion, l'équipe confirme le
+  plan initial avec proxy Cloudflare devant ALB; aucune modification visant
+  à conserver le tunnel n'a été effectuée. Les confirmations par Entrée
+  restent celles de l'ADR-0025. Revue humaine du diff à effectuer; résultats
+  réellement exécutés consignés dans le rapport de validation.
+
+### D5 §4 — confirmations par Entrée — 18 décembre 2026
+
+- **Décision humaine :** l'équipe demande de confirmer les vérifications du
+  lanceur par Entrée, sans devoir écrire `APPLIQUER`. L'ADR-0025 consigne
+  cette décision avant modification et complète l'ADR-0023 sans le réécrire.
+- **Implémentation :** Entrée accepte les confirmations; le mot historique
+  sans distinction de casse et `oui`/`o` sont acceptés. `non`/`n` arrête en
+  conservant la progression. Une réponse inconnue redemande la confirmation;
+  EOF et Ctrl+C n'approuvent rien. Le plan reste affiché et lié à l'application
+  par son ID et ses empreintes; aucun contrôle du plan n'est retiré.
+- **Reprise :** après refus de revue, la commande sans options reprend sur
+  le plan conservé. `--replan-prepare` reste réservé à une application échouée.
+  Documentation et tests de confirmation adaptés; résultats dans le rapport
+  de validation. Aucun déploiement, commit ou push effectué par l'agent.
+  Revue humaine du diff et essai interactif réel restent à effectuer.
+
 ### D5 §4 — abandon de l'exigence de sept jours — 18 décembre 2026
 
 - **Décision humaine :** après explication que les sept jours viennent du

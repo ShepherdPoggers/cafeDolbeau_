@@ -27,8 +27,14 @@ def command(*args):
 
 
 def confirm(message, word='oui'):
-    if input(f'{message}\nTaper {word} pour continuer (sinon arrêt) : ').strip() != word:
-        raise SystemExit('Arrêt demandé. Relancer la même commande pour reprendre.')
+    prompt = f'{message}\nEntrée pour continuer (ou {word}); non pour arrêter : '
+    while True:
+        answer = input(prompt).strip().casefold()
+        if answer in ('', 'oui', 'o', word.casefold()):
+            return
+        if answer in ('non', 'n'):
+            raise SystemExit('Arrêt demandé. Relancer la même commande sans options pour reprendre.')
+        print('Réponse non reconnue : appuyer sur Entrée pour continuer, ou taper non pour arrêter.', flush=True)
 
 
 def save(state):
@@ -172,6 +178,43 @@ def replan_preparation(state, ref=None):
     return new_state
 
 
+def retry_failed_plan(state, ref=None):
+    """Nouvelle version seulement si le job de plan a échoué sans application."""
+    if (not state or state.get('run_kind') != 'plan' or not state.get('run')
+            or state.get('dispatching') or state.get('plan_run') or state.get('approved_digest')):
+        raise ValueError('La reprise exige un plan en échec sans application ni approbation enregistrée.')
+    repository = state['repository']
+    endpoint = f'repos/{repository}/actions/runs/{state["run"]}'
+    run = json.loads(command('gh', 'api', endpoint))
+    if (run.get('status') != 'completed' or run.get('conclusion') != 'failure'
+            or run.get('event') != 'workflow_dispatch' or run.get('head_branch') != 'main'
+            or run.get('path') != '.github/workflows/deploy.yml'):
+        raise ValueError('Exécution distante non conforme ou encore active; aucune reprise demandée.')
+    jobs = json.loads(command('gh', 'api', endpoint + '/jobs?per_page=100'))
+    rows = jobs.get('jobs', [])
+    if (jobs.get('total_count') != len(rows)
+            or len(rows) != 3
+            or {job['name']: job.get('conclusion') for job in rows}
+            != {'plan': 'failure', 'approved': 'skipped', 'apply': 'skipped'}):
+        raise ValueError('Absence d’application non confirmée dans les jobs; suivre le guide de récupération.')
+    check_remote_workflow(repository)
+    sha = state['sha']
+    if ref:
+        sha = json.loads(command('gh', 'api', f'repos/{repository}/commits/{quote(ref, safe="")}'))['sha']
+        if not re.fullmatch(r'[a-f0-9]{40}', sha):
+            raise ValueError('SHA distant invalide.')
+    confirm(f'Le plan {state["run"]} a échoué avant application. Corrections relues et publiées ?\n'
+            f'Reprendre l’étape {state["step"]} avec un nouveau plan pour {sha} ?', 'REPRENDRE')
+    archive = STATE.with_name(f'parcours-d5-before-retry-{uuid.uuid4().hex}.json')
+    with archive.open('x') as stream:
+        stream.write(json.dumps(state, indent=2) + '\n')
+    new_state = dict(repository=repository, sha=sha, kind=state['kind'], step=state['step'],
+                     previous_progress=archive.name)
+    save(new_state)
+    print(f'Progression précédente conservée : {archive}. Nouveau plan à revoir.', flush=True)
+    return new_state
+
+
 def run_stage(state, mode, *, opening=False):
     """Plan, revue explicite, puis application du même paquet, avec reprise par ID."""
     if state.get('dispatching'):
@@ -240,8 +283,11 @@ def main(argv=None):
     parser.add_argument('--ref', help='Version distante (défaut : main); figée en SHA pour tout le parcours.')
     parser.add_argument('--repo', help='Dépôt explicite; sinon dépôt du clone sélectionné par GitHub CLI.')
     parser.add_argument('--mode', choices=('initial', 'fresh', 'rolling'), help='initial : transfert D4; fresh : sans D4; rolling : mise à jour.')
-    parser.add_argument('--replan-prepare', action='store_true',
+    recovery = parser.add_mutually_exclusive_group()
+    recovery.add_argument('--replan-prepare', action='store_true',
                         help='Après application de préparation en échec : archiver le suivi et demander un nouveau plan.')
+    recovery.add_argument('--retry-plan', action='store_true',
+                          help='Après échec du plan sans application : reprendre l’étape, éventuellement avec --ref main.')
     args = parser.parse_args(argv)
     repository = args.repo or suivi.configured_repo()
     repo_command = ['gh', 'repo', 'view', '--json', 'nameWithOwner']
@@ -251,6 +297,10 @@ def main(argv=None):
     os.environ['GH_REPO'] = repository
     print(f'Dépôt : {repository} ; configuration et secrets : production.', flush=True)
     state = load(repository)
+    if args.retry_plan:
+        if args.mode:
+            raise ValueError('La reprise conserve le mode enregistré; ne pas fournir --mode.')
+        state = retry_failed_plan(state, args.ref)
     if args.replan_prepare:
         if args.mode:
             raise ValueError('Le recalcul conserve le mode enregistré; ne pas fournir --mode.')
@@ -261,7 +311,7 @@ def main(argv=None):
             and not state.get('run') and not state.get('plan_run')):
         state = None
     if state and (state['step'] != 'done' or state.get('run') or state.get('dispatching') or state.get('plan_run')):
-        if args.mode or (args.ref and not args.replan_prepare):
+        if args.mode or (args.ref and not (args.replan_prepare or args.retry_plan)):
             raise ValueError('Parcours en cours : relancer sans --mode ni --ref pour suivre la même version.')
         if state.get('kind') == 'rolling':
             run_stage(state, 'rolling')

@@ -1,5 +1,56 @@
 # Validation du code D5 §4 — 18 décembre 2026
 
+## Complément — phase des tests Terraform et reprise d'un plan échoué
+
+Le journal du job `155537316929`, [plan 50411058554](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50411058554),
+confirme l'échec de `ubuntu_small_encrypted_disk` sous l'environnement
+`TF_VAR_deployment_phase=cutover`. Les assertions D4 attendaient t3.small
+et accédaient aux règles HTTP/HTTPS absentes en D5. Les assertions sont
+conservées; les variables de tests fixent désormais `prepare` et un scénario
+`cutover` vérifie explicitement les micro-instances et les accès filtrés.
+Ce run de plan n'a exécuté aucune application ni transfert de données.
+
+- `python3 -m unittest discover -s infra/tests -v` : **140 tests**, 138 réussis,
+  2 intégrations Docker ignorées. Les six nouveaux tests de reprise couvrent
+  le nouveau SHA et l'étape conservée, l'archive du suivi, le refus d'une
+  application/approbation ou d'un dispatch incertain, les runs actifs ou
+  étrangers, les jobs incomplets ou exécutés, le refus humain et le branchement
+  CLI de `--retry-plan --ref main`.
+- `python3 -m unittest discover -s scripts/tests -p test_protections.py -v` :
+  **20 tests réussis**. Vérificateur des fichiers protégés, aide CLI et
+  contrôles des diffs réussis; aucun ADR existant modifié.
+- `terraform -chdir=infra/app fmt -check` : réussi.
+- `TF_VAR_deployment_phase=cutover terraform -chdir=infra/app test -no-color` :
+  échec de démarrage du fournisseur AWS, dans et hors bac à sable. Aucun
+  résultat Terraform vert n'est déclaré pour cette correction; les dix
+  scénarios simulés doivent être exécutés sur le runner au prochain plan.
+
+Aucun changement applicatif ou de workflow : suite Docker non relancée.
+La reprise est testée avec des réponses GitHub simulées. La revue humaine,
+la publication et le nouveau plan restent à effectuer; aucune progression
+réelle, application AWS ou exécution GitHub modifiée par l'agent.
+
+## Complément — confirmations par Entrée
+
+Selon la demande humaine et l'ADR-0025, le lanceur accepte désormais Entrée
+à ses confirmations, conserve les mots historiques sans distinction de casse
+et permet l'annulation explicite par `non` ou `n`.
+
+- `python3 -m unittest discover -s infra/tests -v` : **134 tests**, 132 réussis,
+  2 intégrations Docker ignorées. Cinq nouveaux tests couvrent Entrée pour
+  chaque étape, casse et espaces, refus explicite, nouvelle demande après
+  réponse inconnue et absence d'accord sur EOF ou Ctrl+C. Les tests existants
+  de reprise, refus de revue et provenance du paquet restent réussis.
+- `python3 -m unittest discover -s scripts/tests -p test_protections.py -v` :
+  **20 tests réussis**; vérificateur des fichiers protégés réussi.
+- `git diff --check` et `git diff --cached --check` : réussis.
+  Pas de changement Terraform, workflow ou applicatif : leurs suites ne sont
+  pas relancées pour cette modification du lanceur et de sa documentation.
+
+Aucun déploiement AWS déclenché. Revue humaine du diff et essai interactif
+réel restent à effectuer. Un refus de revue se reprend avec la commande sans
+options, sans recalcul ni approbation automatique d'un autre plan.
+
 ## Complément — rétention minimale selon la décision humaine
 
 L'équipe abandonne les sept jours non imposés par B8 après le nouveau refus

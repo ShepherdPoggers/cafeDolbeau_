@@ -22,6 +22,8 @@ mock_provider "aws" {
 }
 
 variables {
+  # Les scénarios ne doivent pas hériter du mode du pipeline qui les lance.
+  deployment_phase   = "prepare"
   ssh_allowed_cidrs  = ["203.0.113.10/32"]
   ssh_public_key     = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITestKeyOnly"
   public_domain      = "cafe.example.com"
@@ -104,6 +106,21 @@ run "fresh_preparation_is_micro_and_filtered" {
   assert {
     condition     = length(aws_vpc_security_group_ingress_rule.http) == 0 && length(aws_vpc_security_group_ingress_rule.https) == 0 && length(aws_vpc_security_group_ingress_rule.ssh) == 0 && aws_vpc_security_group_egress_rule.outbound.to_port == 443
     error_message = "Une installation neuve ne doit jamais ouvrir les entrées historiques D4."
+  }
+}
+
+run "cutover_is_micro_and_filtered" {
+  command = plan
+  variables {
+    deployment_phase = "cutover"
+  }
+  assert {
+    condition     = aws_instance.main.instance_type == "t3.micro" && aws_instance.second.instance_type == "t3.micro"
+    error_message = "La bascule utilise deux t3.micro."
+  }
+  assert {
+    condition     = length(aws_vpc_security_group_ingress_rule.http) == 0 && length(aws_vpc_security_group_ingress_rule.https) == 0 && length(aws_vpc_security_group_ingress_rule.ssh) == 0
+    error_message = "La bascule retire les accès directs D4."
   }
 }
 

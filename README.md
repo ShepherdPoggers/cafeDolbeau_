@@ -52,7 +52,7 @@ La revue des plans
 et les deux interventions DNS Cloudflare restent guidées et humaines.
 
 Le pipeline propose `prepare`, `cutover`, `rolling`, `fresh_prepare` et `fresh`; par défaut il produit
-uniquement un plan. Le lanceur affiche ensuite ce plan et demande `APPLIQUER`
+uniquement un plan. Le lanceur affiche ensuite ce plan et attend Entrée
 avant de déclencher son application, toujours dans `production`. Aucun déploiement AWS n'est attesté
 par la seule présence de ce code. Les commandes Docker ci-dessous concernent
 la pile locale avec PostgreSQL en conteneur.

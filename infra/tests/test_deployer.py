@@ -13,6 +13,41 @@ SPEC.loader.exec_module(deploy)
 SHA = 'a' * 40
 
 
+class ConfirmationTests(unittest.TestCase):
+    def test_enter_accepts_each_confirmation(self):
+        for word in ('APPLIQUER', 'DEPLOYER', 'RECALCULER', 'BASCULER', 'OUVRIR',
+                     'ISSUED', 'DNS-VERIFIE', 'INITIALISER'):
+            with self.subTest(word=word), patch('builtins.input', return_value='') as prompt:
+                deploy.confirm('Vérification effectuée ?', word)
+                self.assertIn('Entrée pour continuer', prompt.call_args.args[0])
+                prompt.assert_called_once()
+
+    def test_explicit_agreement_accepts_case_and_whitespace(self):
+        for answer in ('APPLIQUER', ' appliquer ', 'Oui', ' o ', '  '):
+            with self.subTest(answer=answer), patch('builtins.input', return_value=answer):
+                deploy.confirm('Plan relu ?', 'APPLIQUER')
+
+    def test_explicit_refusal_stops(self):
+        for answer in ('non', 'NON', ' n '):
+            with self.subTest(answer=answer), patch('builtins.input', return_value=answer):
+                with self.assertRaisesRegex(SystemExit, 'sans options'):
+                    deploy.confirm('Plan relu ?', 'APPLIQUER')
+
+    def test_invalid_answer_reprompts_without_accepting(self):
+        with patch('builtins.input', side_effect=['applquer', 'non']) as prompt, \
+                patch('builtins.print') as message:
+            with self.assertRaises(SystemExit):
+                deploy.confirm('Plan relu ?', 'APPLIQUER')
+        self.assertEqual(prompt.call_count, 2)
+        self.assertIn('Réponse non reconnue', message.call_args.args[0])
+
+    def test_eof_and_interrupt_never_approve(self):
+        for error in (EOFError, KeyboardInterrupt):
+            with self.subTest(error=error), patch('builtins.input', side_effect=error):
+                with self.assertRaises(error):
+                    deploy.confirm('Plan relu ?', 'APPLIQUER')
+
+
 class LauncherTests(unittest.TestCase):
     def setUp(self):
         directory = self.enterContext(tempfile.TemporaryDirectory())
@@ -99,6 +134,78 @@ class LauncherTests(unittest.TestCase):
                 patch.object(deploy, 'check_remote_workflow'), patch.object(deploy, 'confirm'):
             result = deploy.replan_preparation(self.failed_preparation(), 'main')
         self.assertEqual(result['sha'], 'c' * 40)
+
+    def failed_plan(self):
+        return self.state('cutover', kind='initial', run=456, run_kind='plan')
+
+    def plan_jobs(self):
+        return dict(total_count=3, jobs=[dict(name=name, conclusion=result) for name, result in
+                    [('plan', 'failure'), ('approved', 'skipped'), ('apply', 'skipped')]])
+
+    def test_retry_failed_plan_keeps_stage_archives_history_and_pins_new_sha(self):
+        state = self.failed_plan()
+        deploy.save(state)
+        with patch.object(deploy, 'command', side_effect=[json.dumps(self.failed_run()),
+                    json.dumps(self.plan_jobs()), json.dumps({'sha': 'c' * 40})]), \
+                patch.object(deploy, 'check_remote_workflow'), patch.object(deploy, 'confirm'), \
+                patch.object(deploy.suivi, 'launch') as launch:
+            result = deploy.retry_failed_plan(state, 'main')
+        self.assertEqual(result['step'], 'cutover')
+        self.assertEqual(result['sha'], 'c' * 40)
+        self.assertEqual(json.loads((self.path.parent / result['previous_progress']).read_text()), state)
+        self.assertFalse({'run', 'plan_run', 'approved_digest'} & result.keys())
+        launch.assert_not_called()
+
+    def test_retry_plan_refuses_application_approval_and_uncertain_dispatch(self):
+        for changes in (dict(run_kind='apply'), dict(plan_run=123), dict(approved_digest='b' * 64),
+                        dict(dispatching=True)):
+            with self.subTest(changes=changes), patch.object(deploy, 'command') as command:
+                with self.assertRaises(ValueError):
+                    deploy.retry_failed_plan(self.failed_plan() | changes)
+                command.assert_not_called()
+
+    def test_retry_plan_requires_completed_failed_run(self):
+        for changes in (dict(status='in_progress'), dict(conclusion='success'), dict(path='other.yml')):
+            with self.subTest(changes=changes), patch.object(deploy, 'command',
+                    return_value=json.dumps(self.failed_run() | changes)):
+                with self.assertRaises(ValueError):
+                    deploy.retry_failed_plan(self.failed_plan())
+        self.assertFalse(self.path.exists())
+
+    def test_retry_plan_refuses_executed_apply_or_incomplete_job_list(self):
+        for result in ('success', 'failure', None):
+            jobs = self.plan_jobs()
+            jobs['jobs'][-1]['conclusion'] = result
+            with self.subTest(result=result), patch.object(deploy, 'command', side_effect=[
+                    json.dumps(self.failed_run()), json.dumps(jobs)]):
+                with self.assertRaises(ValueError):
+                    deploy.retry_failed_plan(self.failed_plan())
+        jobs = self.plan_jobs() | {'total_count': 4}
+        with patch.object(deploy, 'command', side_effect=[json.dumps(self.failed_run()), json.dumps(jobs)]):
+            with self.assertRaises(ValueError):
+                deploy.retry_failed_plan(self.failed_plan())
+        self.assertFalse(self.path.exists())
+
+    def test_retry_plan_refusal_preserves_progress(self):
+        state = self.failed_plan()
+        deploy.save(state)
+        with patch.object(deploy, 'command', side_effect=[json.dumps(self.failed_run()), json.dumps(self.plan_jobs())]), \
+                patch.object(deploy, 'check_remote_workflow'), \
+                patch.object(deploy, 'confirm', side_effect=SystemExit):
+            with self.assertRaises(SystemExit):
+                deploy.retry_failed_plan(state)
+        self.assertEqual(deploy.load('owner/repo'), state)
+        self.assertEqual(list(self.path.parent.iterdir()), [self.path])
+
+    def test_main_retry_plan_resumes_same_step_with_corrected_sha(self):
+        deploy.save(self.failed_plan())
+        expected = self.state('cutover', kind='initial') | {'sha': 'c' * 40}
+        with patch.object(deploy, 'command', return_value='{"nameWithOwner":"owner/repo"}'), \
+                patch.object(deploy, 'retry_failed_plan', return_value=expected) as retry, \
+                patch.object(deploy, 'initial') as initial:
+            self.assertEqual(deploy.main(['--retry-plan', '--ref', 'main']), 0)
+        self.assertEqual(retry.call_args.args[1], 'main')
+        initial.assert_called_once_with(expected)
 
     def test_failure_stops_sequence_and_reuses_same_run(self):
         state = self.state('cutover')

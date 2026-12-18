@@ -105,10 +105,13 @@ existant, fige le SHA et conserve l'étape et l'ID Actions pour reprendre le
 suivi. Il réutilise `production`; les validations de plan et les interventions
 DNS restent humaines, sans lecture de fichier de configuration privé.
 Selon l'[ADR-0023](adr/0023-ENVIRONNEMENT_PRODUCTION.md), seul `production`
-est utilisé : le lanceur affiche le plan, attend `APPLIQUER`, puis déclenche
+est utilisé : le lanceur affiche le plan, attend une confirmation, puis déclenche
 une exécution distincte liée au paquet sauvegardé par son ID et son empreinte.
 Le workflow vérifie provenance, version, options et configuration avant
 l'application. La confirmation locale ne remplace pas la revue humaine du cours.
+Selon l'[ADR-0025](adr/0025-CONFIRMATIONS_DEPLOIEMENT.md), Entrée confirme les
+vérifications du lanceur; `non` arrête en conservant le suivi. Les mots
+historiques, dont `APPLIQUER`, restent facultatifs et acceptés sans égard à la casse.
 Le mode `fresh` installe D5 sans D4 : préparation sur état applicatif vide,
 deux EC2 t3.micro directement filtrées, vérification de la base RDS vide puis
 migrations et démarrage en maintenance. Les modes techniques `fresh_prepare`

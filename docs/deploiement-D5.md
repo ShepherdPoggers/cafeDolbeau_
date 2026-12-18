@@ -51,7 +51,7 @@ jusqu'au **22 décembre 2026 au minimum**; aucun arrêt automatique n'est prévu
    avec un opérateur autorisé selon le parcours bootstrap D4.
 3. Conserver uniquement l'environnement GitHub **production** avec les secrets
    et variables du D4. Le lanceur attend le calcul réussi du plan, télécharge
-   son paquet, affiche le texte intégral et demande `APPLIQUER` après revue.
+   son paquet, affiche le texte intégral et attend Entrée après revue.
    Il déclenche alors une seconde exécution qui applique ce plan précis.
    Aucun environnement supplémentaire ni relecteur GitHub obligatoire n'est
    à configurer. La revue humaine du diff et du plan reste à documenter.
@@ -187,7 +187,13 @@ envoyés : ce lanceur ne crée ni commit ni push.
 
 Le script enchaîne préparation, validation ACM, listener HTTPS, transfert,
 changement DNS puis réouverture avec le même SHA. Chaque application attend
-la revue du plan affiché dans le terminal et la confirmation `APPLIQUER`.
+la revue du plan affiché dans le terminal et sa confirmation par Entrée.
+À chaque confirmation du lanceur, **Entrée accepte**, `non` ou `n` annule.
+Les mots historiques (`APPLIQUER`, `BASCULER`, `OUVRIR`, etc.) restent acceptés,
+sans distinction de casse, ainsi que `oui` ou `o`. Une réponse non reconnue
+redemande la confirmation; Ctrl+C ou une fin d'entrée n'accepte jamais.
+Entrée confirme que la vérification affichée a été faite par l'opérateur.
+Décision : [ADR-0025](adr/0025-CONFIRMATIONS_DEPLOIEMENT.md).
 Le plan et l'application ont chacun un ID et une URL GitHub distincts.
 Deux pauses expliquent les
 changements Cloudflare à réaliser : CNAME de validation ACM, puis CNAME du
@@ -204,12 +210,38 @@ une seconde demande : retrouver l'exécution avec `gh run list`, vérifier son
 titre et son SHA, inscrire son ID numérique dans `run` puis retirer
 `dispatching`, en conservant `run_kind` (`plan` ou `apply`). Les champs
 `plan_run` et `approved_digest` relient l'application à la revue. Un refus de
-confirmation garde le plan à revoir sans lancer l'application. Un ancien
+confirmation (`non`) garde le plan à revoir sans lancer l'application. Dans
+ce cas, relancer `python3 infra/scripts/deployer.py` sans options, puis confirmer
+par Entrée; ne pas utiliser `--replan-prepare` pour ce simple refus. Un ancien
 fichier de progression contenant un ID sans `run_kind` est refusé : consulter
 cette ancienne exécution avant toute adaptation, sans redéclencher un transfert.
 Ne pas effacer la progression pour contourner une erreur.
 Après un échec réel de bascule, utiliser la procédure de récupération ci-dessous
 avec revue humaine; le script ne réimporte pas automatiquement une base.
+
+### Plan en échec avant toute application
+
+Si les contrôles du job `plan` échouent, le transfert D4 n'a pas commencé.
+L'exécution `50411058554`, par exemple, échoue dans un test Terraform D4 qui
+héritait de `TF_VAR_deployment_phase=cutover` : il exigeait une t3.small et les
+ports D4 alors que le scénario était devenu D5. Les variables des tests
+fixent maintenant `prepare`, avec des scénarios explicites `rolling`,
+`fresh_prepare` et `cutover`. Les assertions D4 restent présentes.
+
+Après revue du diff, commit et push des corrections sur `main`, reprendre :
+
+```bash
+python3 infra/scripts/deployer.py --retry-plan --ref main
+```
+
+Le lanceur vérifie que l'exécution distante est terminée en échec dans le
+workflow attendu et que les jobs `approved` et `apply` ont été ignorés, avec
+seul `plan` en échec. Il refuse un résultat incertain, un plan déjà approuvé,
+une liste de jobs incomplète ou une application exécutée. Après confirmation,
+il archive le suivi, conserve l'étape et le mode et fige le nouveau SHA
+publié. Le nouveau plan doit encore être revu avant son application. Sans
+`--ref`, le SHA précédent est conservé. Ne pas effacer le fichier de suivi.
+Cette option ne remplace pas la récupération d'une application échouée.
 
 ### Application de préparation partiellement réussie
 
@@ -246,7 +278,7 @@ Elle vérifie que l'exécution enregistrée est terminée en échec, provient du
 workflow attendu sur `main` et correspond au SHA enregistré. Après confirmation
 `RECALCULER`, elle archive la progression dans un fichier distinct, retire
 l'ancienne approbation et reprend avec un nouveau plan calculé depuis l'état
-Terraform actuel. La revue et `APPLIQUER` restent obligatoires. Sans `--ref`,
+Terraform actuel. La revue et sa confirmation restent obligatoires. Sans `--ref`,
 elle conserve le SHA précédent. Une exécution active, un résultat incertain
 ou une bascule déjà commencée sont refusés. Cette procédure ne supprime aucune
 ressource et ne transfère aucune donnée D4 pendant la préparation.
@@ -332,7 +364,7 @@ SHA complet dans `ref` et les mêmes options (`mode`, `confirm_open`, reprise).
 Le paquet doit provenir d'une exécution réussie de ce workflow sur `main`,
 dans ce dépôt et à la même tentative; ses empreintes, version et configuration
 `production` sont vérifiées avant les opérations AWS. Le plan n'est pas recalculé.
-Le lanceur fait cette transmission après `APPLIQUER`. Toute évolution de l'état
+Le lanceur fait cette transmission après confirmation par Entrée. Toute évolution de l'état
 entre les deux invalide le plan : refaire la revue, sans contourner le refus.
 
 Exemple de plan seul, depuis un terminal configuré pour le bon dépôt :
