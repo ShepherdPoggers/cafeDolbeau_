@@ -2,7 +2,7 @@
 
 - **Statut :** décision humaine confirmée; implémentation à revoir
 - **Date :** 2026-12-18
-- **Demande concernée :** D5 §4, complément des ADR-0021 et 0022
+- **Demande concernée :** §5.4, complément des ADR-0021 et 0022
 
 L'équipe choisit explicitement de conserver uniquement l'environnement
 `production`. Ce choix remplace le mécanisme de revue dans un second

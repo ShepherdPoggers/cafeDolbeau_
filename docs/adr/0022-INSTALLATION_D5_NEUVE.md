@@ -2,7 +2,7 @@
 
 - **Statut :** demande humaine confirmée; implémentation à revoir
 - **Date :** 2026-12-18
-- **Demande concernée :** D5 §4, complément de l'ADR-0021
+- **Demande concernée :** §5.4, complément de l'ADR-0021
 
 L'équipe demande explicitement d'ajouter un mode d'installation neuve au
 lanceur. Le parcours D4 → D5 de l'ADR-0021 reste disponible et inchangé dans
