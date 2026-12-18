@@ -176,7 +176,7 @@ resource "aws_db_instance" "main" {
   vpc_security_group_ids     = [aws_security_group.database.id]
   publicly_accessible        = false
   multi_az                   = false
-  backup_retention_period    = 7
+  backup_retention_period    = 1
   backup_window              = "07:00-07:30"
   maintenance_window         = "sun:08:00-sun:08:30"
   deletion_protection        = true

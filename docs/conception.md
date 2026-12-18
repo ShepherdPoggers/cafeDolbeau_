@@ -80,7 +80,8 @@ Full (strict). Deux EC2 `t3.micro` utilisent les mêmes images construites par S
 Nginx publie seulement 8080, accessible depuis le groupe de sécurité de l'ALB.
 Le groupe des EC2 peut accéder à RDS uniquement sur 5432. SSH est fermé après
 bascule; les opérations passent par SSM. La base est un RDS PostgreSQL 17
-Single-AZ privé, chiffré, avec sept jours de sauvegardes automatiques.
+Single-AZ privé, chiffré, avec un jour de sauvegardes automatiques selon
+l'[ADR-0024](adr/0024-RETENTION_RDS_D5.md), qui remplace la durée initiale.
 
 Les sessions Django sont partagées dans RDS et la clé Django est commune aux
 deux instances. Chaque EC2 collecte ses statiques. `/healthz` exécute `SELECT 1`

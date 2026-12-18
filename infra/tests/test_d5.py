@@ -26,7 +26,7 @@ class RDSProtectionTests(unittest.TestCase):
 
     def plan(self, **changes):
         values = dict(publicly_accessible=False, deletion_protection=True, storage_encrypted=True,
-                      backup_retention_period=7, skip_final_snapshot=False)
+                      backup_retention_period=1, skip_final_snapshot=False)
         values.update(changes)
         return {'resource_changes': [{'type': 'aws_db_instance', 'address': 'aws_db_instance.main',
                                      'change': {'actions': ['update'], 'after': values}}]}
@@ -34,12 +34,22 @@ class RDSProtectionTests(unittest.TestCase):
     def test_protected_database_is_allowed(self):
         module('check-plan').check(self.plan())
 
+    def test_longer_retention_remains_allowed(self):
+        module('check-plan').check(self.plan(backup_retention_period=7))
+
     def test_each_weakened_protection_is_refused(self):
         for change in (dict(publicly_accessible=True), dict(deletion_protection=False),
                        dict(storage_encrypted=False), dict(backup_retention_period=0),
+                       dict(backup_retention_period=None), dict(backup_retention_period=-1),
                        dict(skip_final_snapshot=True), dict(deletion_protection=None)):
             with self.subTest(change=change), self.assertRaises(ValueError):
                 module('check-plan').check(self.plan(**change))
+
+    def test_unknown_retention_is_refused(self):
+        plan = self.plan()
+        del plan['resource_changes'][0]['change']['after']['backup_retention_period']
+        with self.assertRaises(ValueError):
+            module('check-plan').check(plan)
 
     def test_rds_delete_and_replacement_are_refused(self):
         for actions in (['delete'], ['delete', 'create'], ['create', 'delete']):

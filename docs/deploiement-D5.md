@@ -227,11 +227,12 @@ de la seconde EC2, du certificat et de ressources réseau, puis deux refus :
   la procédure ci-dessus. Ne pas réutiliser un ancien plan bootstrap.
   [AWS documente cette permission dépendante](https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/managed-policies.html).
 - RDS : `FreeTierRestrictionError` refuse les sept jours de sauvegardes avec
-  le plan du compte. Les sept jours restent exigés par le code et la protection
-  du plan. L'équipe doit soit conserver cette décision et modifier elle-même
-  son plan AWS, soit décider explicitement d'une nouvelle rétention après
-  vérification de la limite autorisée. Ne pas désactiver les sauvegardes ou
-  affaiblir le contrôle du plan pour contourner l'erreur.
+  le plan du compte. L'équipe a depuis abandonné cette durée non imposée par
+  B8 : l'[ADR-0024](adr/0024-RETENTION_RDS_D5.md) fixe la configuration à un jour,
+  avec un contrôle exigeant toujours une rétention positive. Son acceptation
+  par le plan du compte reste à vérifier dans AWS. Ne pas désactiver les
+  sauvegardes. L'exécution suivante `50405860549` a bien créé l'ALB mais a
+  encore échoué sur RDS avec l'ancienne durée; un nouveau plan est nécessaire.
 
 Après résolution des deux blocages, revue humaine du diff et publication des
 corrections sur `main`, demander un **nouveau plan** :
@@ -475,14 +476,15 @@ les sauvegardes pour recommencer.
 
 ## Sauvegardes et restauration B8
 
-RDS conserve sept jours de sauvegardes automatiques (fenêtre 07:00–07:30 UTC),
+RDS conserve un jour de sauvegardes automatiques (fenêtre 07:00–07:30 UTC),
 avec protection de suppression et snapshot final obligatoire. Vérifier réellement
-`LatestRestorableTime`, `BackupRetentionPeriod=7`, `PubliclyAccessible=false`,
+`LatestRestorableTime`, `BackupRetentionPeriod=1`, `PubliclyAccessible=false`,
 `StorageEncrypted=true` et la présence des sauvegardes. Les sauvegardes ne sont
 pas une restauration testée tant que les étapes suivantes ne sont pas réalisées.
 
 Choisir l'instant privé `restore-time.txt` enregistré après migrations, avant
-réouverture. Attendre que `LatestRestorableTime` le couvre. Conserver le paquet
+réouverture. Attendre que `LatestRestorableTime` le couvre et effectuer le test
+avant expiration de la fenêtre d'un jour. Conserver le paquet
 applicatif de ce SHA et les fichiers `balances-after-migrations.csv` et
 `counts-after-migrations.txt`. Avec les IDs réellement vérifiés dans AWS :
 

@@ -1,5 +1,32 @@
 # Validation du code D5 §4 — 18 décembre 2026
 
+## Complément — rétention minimale selon la décision humaine
+
+L'équipe abandonne les sept jours non imposés par B8 après le nouveau refus
+RDS dans l'application `50405860549`. L'ADR-0024 consigne cette décision et
+retient un jour de sauvegardes automatisées. Les mentions antérieures de
+sept jours dans ce rapport décrivent les validations historiques.
+
+- `python3 -m unittest discover -s infra/tests -v` : **129 tests**, 127 réussis,
+  2 intégrations Docker ignorées. Le contrôle du plan accepte un jour et les
+  durées supérieures, refuse zéro, négatif, absent ou inconnu; les autres
+  protections RDS et EC2 restent vérifiées.
+- `python3 -m unittest discover -s scripts/tests -p test_protections.py -v` :
+  **20 tests réussis**. Vérificateur des fichiers protégés réussi; aucun ADR
+  existant modifié. `terraform -chdir=infra/app fmt -check` réussi.
+- `terraform -chdir=infra/app validate -no-color` et
+  `terraform -chdir=infra/app test -no-color` : bloqués par l'échec de démarrage
+  du fournisseur AWS, dans et hors bac à sable. Aucun test Terraform déclaré
+  réussi pour cette correction; à exécuter sur le runner lors du nouveau plan.
+- Contrôles `git diff --check` et `git diff --cached --check` réussis.
+  Pas de suite Docker applicative relancée : aucun changement applicatif.
+
+Aucune mutation AWS, création RDS ni restauration effectuée par l'agent.
+La documentation AWS confirme qu'une rétention positive active les sauvegardes,
+mais pas la limite exacte du plan gratuit du compte. Son acceptation réelle,
+le nouveau plan depuis l'état partiel, la restauration B8 et la revue humaine
+restent à réaliser après publication des corrections.
+
 ## Complément — échec partiel de préparation et recalcul
 
 Journal réel : [application 50403555572](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50403555572),

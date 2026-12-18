@@ -71,8 +71,8 @@ run "d5_private_database_and_alb_chain" {
     error_message = "Aucun accès public direct ni SSH après bascule."
   }
   assert {
-    condition     = !aws_db_instance.main.publicly_accessible && !aws_db_instance.main.multi_az && aws_db_instance.main.storage_encrypted && aws_db_instance.main.deletion_protection && aws_db_instance.main.backup_retention_period == 7 && !aws_db_instance.main.skip_final_snapshot
-    error_message = "RDS doit être privé, Single-AZ, chiffré et protégé avec sept jours de sauvegardes."
+    condition     = !aws_db_instance.main.publicly_accessible && !aws_db_instance.main.multi_az && aws_db_instance.main.storage_encrypted && aws_db_instance.main.deletion_protection && aws_db_instance.main.backup_retention_period == 1 && !aws_db_instance.main.skip_final_snapshot
+    error_message = "RDS doit être privé, Single-AZ, chiffré et protégé avec un jour de sauvegardes."
   }
   assert {
     condition     = aws_vpc_security_group_ingress_rule.application.from_port == 8080 && aws_vpc_security_group_ingress_rule.application.to_port == 8080 && aws_vpc_security_group_ingress_rule.database.from_port == 5432 && aws_vpc_security_group_ingress_rule.database.to_port == 5432

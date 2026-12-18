@@ -9,6 +9,24 @@ Le README.MD à premièrement été écrit à la main puis retravailler par le l
 
 ## Devoir 5
 
+### D5 §4 — abandon de l'exigence de sept jours — 18 décembre 2026
+
+- **Décision humaine :** après explication que les sept jours viennent du
+  plan initial et non de B8, l'équipe demande de retirer cette contrainte.
+  L'[ADR-0024](docs/adr/0024-RETENTION_RDS_D5.md) consigne cette décision avant
+  modification du code et remplace cette partie de l'ADR-0021, sans réécrire
+  les anciens ADR. Les sauvegardes automatisées et la restauration restent
+  exigées par le devoir.
+- **Implémentation :** un jour de rétention dans Terraform; seuil positif
+  obligatoire dans le contrôle du plan. Les tests acceptent un jour ou plus,
+  refusent zéro, valeur négative, absente ou inconnue, et conservent les refus
+  des autres protections RDS. Guide de restauration adapté à un jour.
+- **Limite :** AWS documente un jour comme valeur par défaut API et zéro
+  comme désactivation des sauvegardes; la limite exacte du plan gratuit du
+  compte n'est pas attestée. L'acceptation de cette création reste à vérifier
+  dans AWS. Aucun déploiement, commit ou push lancé par l'agent; nouveau plan
+  et revue humaine du diff requis. Résultats réels dans le rapport de validation.
+
 ### D5 §4 — commit refusé pour deux ADR existants — 18 décembre 2026
 
 - **Signalement :** le hook Git refuse les modifications des ADR-0022 et

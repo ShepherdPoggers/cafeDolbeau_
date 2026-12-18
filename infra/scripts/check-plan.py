@@ -20,7 +20,7 @@ def check(plan, phase=None):
             if after and (after.get("publicly_accessible") is not False
                           or after.get("deletion_protection") is not True
                           or after.get("storage_encrypted") is not True
-                          or (after.get("backup_retention_period") or 0) < 7
+                          or (after.get("backup_retention_period") or 0) < 1
                           or after.get("skip_final_snapshot") is not False):
                 raise ValueError(f"Protections RDS insuffisantes : {resource['address']}")
         if resource["type"] in {"aws_instance", "aws_ebs_volume", "aws_volume_attachment"}:
