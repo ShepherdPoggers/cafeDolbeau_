@@ -115,7 +115,7 @@ def ajouter_cafes_client(request, pk):
             messages.success(request, "La transaction de cafés a été enregistrée.")
             gratuits = sum(t.quantite for t in transactions if t.type_transaction == TransactionCafe.Type.GRATUIT)
             if gratuits:
-                messages.success(request, "Fecilication un café gratuit est accordé", extra_tags="felicitations")
+                messages.success(request, "Félicitations ! Un café gratuit est accordé.", extra_tags="felicitations")
                 if gratuits > 1:
                     messages.success(request, f"{gratuits} cafés gratuits accordés au total.")
             if asynchrone:

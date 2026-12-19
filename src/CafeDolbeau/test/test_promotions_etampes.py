@@ -142,9 +142,43 @@ class PromotionsEtampesTests(TestCase):
         limitee = self.promo(priorite_recurrence='limitee')
         lignes = ajouter_cafes(self.personne, 1, 'prepaye', employe=self.owner, succursale_id=1)
         self.assertIsNone(lignes[0].promotion_id)
-        ajouter_cafes(self.personne, 3, 'utilise', employe=self.owner, succursale_id=1)
+        lignes = ajouter_cafes(self.personne, 3, 'utilise', employe=self.owner, succursale_id=1)
+        self.assertIsNone(lignes[0].promotion_id)
         self.assertFalse(TransactionCafe.objects.filter(etampes_bonus__gt=0).exists())
+        self.assertFalse(CompteurPromotion.objects.filter(client=self.personne).exists())
+        self.assertFalse(limitee.est_utilisee())
+        self.assertFalse(self.rapport().promotions)
+        limitee.etampes_par_achat = 4
+        limitee.save()
         enregistrer_choix(limitee.pk, 1, 'recurrente', employe=self.gerant)
+
+    def test_consommation_mixte_trace_seulement_achat_et_recompense(self):
+        promo = self.promo(etampes_par_achat=3)
+        ajouter_cafes(self.personne, 1, 'prepaye', employe=self.owner, succursale_id=1)
+        lignes = ajouter_cafes(self.personne, 12, 'utilise', employe=self.owner, succursale_id=1)
+        self.assertEqual(
+            [(l.type_transaction, l.quantite, l.promotion_id, l.etampes_bonus, l.seuil_fidelite_applique)
+             for l in lignes],
+            [('utilise', 11, None, 0, None), ('achat', 1, promo.pk, 2, 10), ('gratuit', 1, promo.pk, 0, None)],
+        )
+        self.assertEqual(self.rapport().promotions[0].net, 2)
+        self.assertEqual(annuler_operation(lignes[0].pk, self.owner), 3)
+        self.personne.refresh_from_db()
+        self.assertEqual((self.personne.nombre_cafes_prepayes, self.personne.nombre_cafes_gratuits,
+                          self.personne.nombre_cafes_fidelite), (10, 1, 9))
+        self.assertEqual(self.rapport().promotions[0].net, 0)
+
+    def test_rapport_reseau_regroupe_les_bonus_sans_doubler_les_cafes(self):
+        self.promo(etampes_par_achat=3)
+        self.achat(2)
+        autre = self.achat(3, succursale=self.s2.pk)
+        annuler_operation(autre[0].pk, self.owner)
+        couts = self.rapport(ids=[1, self.s2.pk]).promotions
+        self.assertEqual(len(couts), 3)
+        global_ = next(c for c in couts if c.succursale.startswith('Global'))
+        self.assertEqual((global_.accordees, global_.annulees, global_.net, global_.equivalent),
+                         (10, 6, 4, Decimal('0.4')))
+        self.assertCountEqual([c.net for c in couts if c is not global_], [4, 0])
 
     def test_annulation_apres_consommation_sans_dette_et_idempotente(self):
         p = self.promo()
@@ -271,6 +305,8 @@ class PromotionsEtampesTests(TestCase):
         self.achat(3)
         self.assertTrue(self.rapport().promotions[0].historique)
         self.assertEqual(CompteurPromotion.objects.get(promotion=ancien).cafes_gratuits, 1)
+        lignes = ajouter_cafes(self.personne, 1, 'utilise', employe=self.owner, succursale_id=1)
+        self.assertEqual((lignes[0].promotion_id, lignes[0].variation_gratuits_promotion), (ancien.pk, -1))
 
     def test_depassement_etampes_annule_operation(self):
         self.promo(etampes_par_achat=2147483647)

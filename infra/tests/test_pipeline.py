@@ -83,7 +83,18 @@ class ProductionConfigTests(unittest.TestCase):
             self.assertEqual(len(services['proxy']['ports']), 2)
             tls_mount = next(v for v in services['proxy']['volumes'] if v['target'] == '/etc/nginx/tls')
             self.assertTrue(tls_mount['read_only'])
-            self.assertFalse(tls_mount['bind']['create_host_path'])
+            self.assertEqual(tls_mount['type'], 'bind')
+            self.assertEqual(tls_mount['source'], '/opt/cafedolbeau/tls/served')
+            # Compose 2.40 omet parfois les booléens faux dans la sortie JSON.
+            # Exiger le réglage explicite sur ce montage dans le fichier livré.
+            compose = (folder / '.deploy/release/compose.yaml').read_text(encoding='utf-8')
+            self.assertRegex(compose, (
+                r'(?m)^ +target: /etc/nginx/tls\n'
+                r' +read_only: true\n'
+                r' +bind:\n'
+                r' +create_host_path: false$'
+            ))
+            self.assertIs(tls_mount['bind'].get('create_host_path', False), False)
             self.assertNotIn('dns-test-token', (folder / '.deploy/release/.env').read_text())
             self.assertEqual((folder / '.deploy/release/cloudflare.ini').stat().st_mode & 0o777, 0o600)
             self.assertEqual(services['cloudflared']['ports'][0]['host_ip'], '127.0.0.1')

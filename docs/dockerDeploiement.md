@@ -1,5 +1,9 @@
 # Déployer la V3 avec Docker Compose
 
+> Guide historique. Pour démarrer la V5 en local, suivre le
+> [README](../README.md#démarrage-local). Le fichier d’exemple actuel
+> est prévu pour HTTP sur la boucle locale et ne configure aucun tunnel.
+
 ## Installation neuve
 
 Prérequis : Docker et Docker Compose avec Buildx (inclus dans Docker Desktop).
@@ -65,7 +69,7 @@ Ce chargement est facultatif et manuel. Le mot de passe des comptes de
 démonstration et les adresses des caisses sont affichés à la fin. Le script
 conserve les données existantes et refuse une seconde exécution avec les mêmes
 identifiants. Les comptes et les scénarios sont détaillés dans le
-[README](../README.md#données-de-démonstration-v3).
+[README](../README.md#comptes-de-démonstration).
 
 ## Démarrage et migrations
 

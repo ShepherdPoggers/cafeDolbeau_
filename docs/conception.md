@@ -32,6 +32,7 @@
   - [Cohérence des données](#cohérence-des-données)
   - [Migration des données (V1 -\> V2)](#migration-des-données-v1---v2)
   - [Migration des données (V2 -\> V3)](#migration-des-données-v2---v3)
+  - [Migration des données du D4 vers la V5](#migration-des-données-du-d4-vers-la-v5)
 
 ## Implémentation
 
@@ -40,6 +41,7 @@
 ```text
 .                               # Racine du projet
 ├── docker/                     # Conteneurs, Compose, nginx et Gunicorn
+├── infra/                      # Terraform, déploiement et tests d’infrastructure
 ├── docs/                       # Documentation du projet
 │   ├── adr/                    # Décisions d’architecture
 │   ├── conception.md
@@ -51,7 +53,7 @@
 │   ├── CafeDolbeau/            # Application Django
 │   │   ├── admin/              # Administration des modèles
 │   │   ├── forms/              # Formulaires
-│   │   ├── management/commands/ # Commandes de soldes et de démonstration V3
+│   │   ├── management/commands/ # Soldes, démonstration et migrations par version
 │   │   ├── migrations/         # Migrations de la base de données
 │   │   ├── static/             # Fichiers CSS et JavaScript
 │   │   ├── templates/          # Pages et fragments HTML
@@ -66,6 +68,7 @@
 │   └── manage.py               # Commandes Django
 ├── .env.example                # Variables d’environnement documentées
 ├── .gitignore
+├── AGENTS.md
 ├── AI-USAGE.md
 ├── README.md
 └── requirements.txt            # Dépendances Python
@@ -98,7 +101,7 @@ figées, puis rolling. Il conserve l'EC2 et les volumes D4, compare comptages et
 soldes avant/après restauration, puis les soldes après migrations. La maintenance
 reste active jusqu'à validation du domaine et réouverture explicitement confirmée.
 Les détails, procédures de récupération et preuves encore à recueillir sont
-dans le [guide D5](deploiement-D5.md) et l'[ADR-0021](adr/0021-DEPLOIEMENT_D5.md).
+dans le [guide V5](deploiement.md) et l'[ADR-0021](adr/0021-DEPLOIEMENT_D5.md).
 Cette architecture est préparée dans le dépôt; son exécution AWS reste à vérifier.
 Le lanceur `infra/scripts/deployer.py` coordonne ces modes depuis le dépôt
 existant, fige le SHA et conserve l'étape et l'ID Actions pour reprendre le
@@ -217,7 +220,7 @@ renouvellement. Un accès HTTPS par IP affiche un avertissement avant la redirec
 car le certificat couvre le domaine et non l’IP. Les redirections publiques ne
 fournissent pas d’accès de secours si Cloudflare est indisponible. Les détails DNS,
 TLS et de redirection figurent dans le
-[guide de déploiement](deploiement.md#42-redirections-des-accès-publics-ec2-vers-le-tunnel).
+[guide du D4](deploiement-D4.md#42-redirections-des-accès-publics-ec2-vers-le-tunnel).
 
 Lors du déploiement, `secrets` prépare les secrets, puis PostgreSQL démarre. Le
 service `init` applique les migrations et collecte les fichiers statiques avant le
@@ -238,9 +241,9 @@ Un client est constitué des éléments suivants :
 - **courriel** : Le courriel du client (UNIQUE).
 - **nombre_cafes_prepayes** : Le nombre de cafés prépayés qu'il possède.
 - **nombre_cafes_achetes** : Le nombre total de cafés achetés.
-- **nombre_cafes_fidelite** : Le nombre d’achats admissibles à la fidélité habituelle, hors promotion.
+- **nombre_cafes_fidelite** — Total des étampes communes, y compris les bonus V5. Les promotions historiques ont leur propre progression.
 - **nombre_cafes_gratuits** : Le nombre de cafés gratuits disponibles.
-- **compteurs_promotion** : La relation vers les compteurs de cafés gratuits par promotion.
+- **compteurs_promotion** — Suivi des bonus nets par promotion V5 et des anciennes réserves promotionnelles.
 - **est_actif** : Indique si le client est actif.
 
 Lors de l'inscription, le client doit donner son courriel ou son numéro de téléphone. Il est aussi possible de donner les deux.
@@ -291,11 +294,13 @@ Ce modèle contient les attributs suivants :
 - **variation_achetes** : Variation du compteur de cafés achetés causée par cette transaction.
 - **variation_prepayes** : Variation du compteur de cafés prépayés causée par cette transaction.
 - **variation_gratuits** : Variation du compteur de cafés gratuits causée par cette transaction.
-- **variation_fidelite** : Variation du compteur de fidélité normal causée par cette transaction
+- **variation_fidelite** — Variation de la fidélité commune, bonus compris.
 - **variation_progression_promotion** : Variation de la progression du client dans la promotion causée par cette transaction.
 - **variation_gratuits_promotion** : Variation du nombre de cafés gratuits disponibles dans la promotion causée par cette ligne.
-- **succursale** : L'id de la succursale dans laquelle la transaction a été effectué
-- **promotion** : L'id de la promotion si il y a lieu, sinon null
+- **succursale** — Succursale qui a enregistré la transaction.
+- **promotion** — Promotion appliquée à cette ligne, le cas échéant.
+- **etampes_bonus** — Part des étampes qui dépasse une étampe par café acheté directement.
+- **seuil_fidelite_applique** — Seuil enregistré lors de l’achat bénéficiant d’une promotion V5.
 
 
 Les variations mémorisent les effets de chaque ligne pour pouvoir les inverser lors d’une annulation. Une valeur positive ajoute des cafés, une valeur négative en retire et zéro laisse le compteur inchangé. Pour les anciennes transactions, ces champs peuvent être à `NULL` : leurs effets doivent alors être renseignés par un gérant avant l’annulation.
@@ -304,8 +309,8 @@ Le champ `type_transaction` permet de savoir quoi faire selon le type de transac
 
 - **ACHAT** -> Achat classique : on incrémente de *quantite* le nombre de cafés et on vérifie si un café doit être gratuit.
 - **PREPAYE** -> Ajout de *quantite* × 10 cafés prépayés au compte du client + *quantite* cafés gratuits.
-- **GRATUIT** -> Affiche un message pour féliciter le client et ajoute un café gratuit.
-- **UTILISE** -> Utilisation de *quantite* cafés prépayés.
+- **GRATUIT** — Ligne de récompense créée par le service lorsqu’un ou plusieurs seuils sont franchis.
+- **UTILISE** — Consommation de cafés gratuits ou prépayés. Le surplus donne lieu à une ligne d’achat direct.
 
 
 #### Onzième café gratuit et cartes prépayées
@@ -323,9 +328,13 @@ Hors promotion, le nombre de cafés gratuits accordés au client est calculé à
 gratuit = (total + achat)\;\mathrm{DIV}\;regle - total\;\mathrm{DIV}\;regle
 ```
 
-Ce calcul se fait à l'aide de la méthode `calculer_cafes_gratuits` du modèle
-[ParametresCafe](#paramètres-des-cafés-gratuits). Les étampes habituelles restantes
-correspondent à `nombre_cafes_fidelite % seuil_gratuite_actif`.
+La caisse effectue ce calcul dans `ajouter_cafes` de
+[services.py](../src/CafeDolbeau/services.py). Elle lit le seuil actif de
+`ParametresCafe` une fois par opération. Le modèle expose aussi la formule
+dans `calculer_cafes_gratuits`. Les étampes restantes correspondent à
+`nombre_cafes_fidelite % seuil_gratuite_actif`. Pour une promotion V5,
+`achat` est remplacé par le nombre d’étampes obtenu
+[après application de la promotion](#programme-de-fidélité).
 
 Le compteur `nombre_cafes_achetes` conserve tous les achats, y compris ceux
 effectués pendant une promotion. Dans le **régime historique**, ces achats font avancer
@@ -336,11 +345,11 @@ un client ayant 9 achats admissibles qui achète 4 cafés en promotion passe à
 
 ##### Explication de la logique
 
-Initialement, les cafés gratuits étaient immédiatement consommés, mais pour laisser plus de flexibilité aux clients, nous avions migré les cafés gratuits vers les cafés prépayés. Lorsque 10 cafés étaient achetés, on ajoutait 1 au compteur prépayé. Pour améliorer la clarté visuelle et la compréhension, les cafés gratuits sont maintenant enregistrés dans leur propre compteur. Le café gratuit n'est jamais comptabilisé dans le total afin d'éviter un décalage qui pourrait priver le client d'un café gratuit. Les cafés gratuits n'expirent jamais.
-
-Au début du projet, on ajoutait directement 11 cafés aux compteurs du total et des cafés prépayés, mais puisque nous avons changé la méthode pour calculer les cafés gratuits, cela causait un décalage.
-Dans la V1, chaque carte prépayée contient 10 cafés et un café gratuit. Lors de l'achat d'une telle carte, 10 cafés sont ajoutés au compteur de cafés prépayés du client et un café est ajouté au compteur des cafés gratuits.
-C'est toujours le cas dans la V2. Si la règle des cafés gratuits n'est pas égale au nombre de cafés prépayés par carte, le prix moyen du café sur la carte va différer de celui des achats courants.
+Une carte ajoute dix cafés prépayés et un café gratuit, quel que soit le
+seuil de fidélité. Ces deux réserves sont distinctes. Leur utilisation
+n’augmente ni le total des achats ni les étampes. Les récompenses de la
+réserve commune n’expirent pas. Les anciennes promotions ont leur propre
+réserve, utilisable seulement pendant leur période de validité.
 
 ###### Tableau explicatif
 
@@ -352,8 +361,11 @@ C'est toujours le cas dans la V2. Si la règle des cafés gratuits n'est pas ég
 
 ##### Consommation
 
-Lorsqu'un client achète un café, il peut décider d'utiliser ou non ses cafés prépayés/gratuits. Les cafés gratuits sont consommés en premier, puis les cafés prépayés.
-Un client peut décider d'utiliser seulement un certain nombre de cafés prépayés/gratuits et de payer le reste. Il suffit au caissier d'enregistrer une première opération, puis une seconde.
+À la demande du client, la caisse utilise d’abord les cafés gratuits d’une
+ancienne promotion active, puis les cafés gratuits communs et les crédits
+prépayés. Le service enregistre automatiquement le reste en achat direct
+dans la même opération. Pour conserver une partie des crédits, on peut
+séparer la consommation voulue et l’achat direct en deux opérations.
 
 #### Annuler une transaction
 
@@ -485,7 +497,9 @@ Cette relation est, entre autres, utile pour empêcher un gérant de consulter o
 | Enregistrer une opération                   | Toute succursale | Ses succursales | Ses succursales                                            |
 | Annuler une transaction                     | Tout le réseau   | Ses succursales | Ses propres transactions récentes, dans la succursale active |
 | Liste des transactions dans l’administration | Tout le réseau   | Ses succursales | Aucun accès                                                |
-| Rapports et exports, provisoirement         | Tout le réseau   | Ses succursales | Refusés                                                    |
+| Rapports et exports                         | Tout le réseau   | Ses succursales | Refusés                                                    |
+| Gérer une promotion V5                      | Un ou plusieurs cafés, ou tout le réseau | Un de ses cafés par promotion | Refusé |
+| Choisir entre deux promotions               | Tout le réseau et choix locaux | Choix local dans ses cafés | Refusé |
 
 #### Programme de fidélité
 
@@ -495,14 +509,29 @@ participantes est justifiée dans l’[ADR-0011 — Gestion de la fidélité ave
 Le Devoir 5 ajoute les promotions à **étampes communes**, documentées dans
 les ADR [0018 — configuration](adr/0018-PROMOTIONS_CONFIGURABLES.md),
 [0019 — fidélité](adr/0019-FIDELITE_PROMOTIONS.md) et
-[0020 — coût](adr/0020-COUT_PROMOTIONS.md), un par demande documentée.
-Aucun ADR correspondant à la référence antérieure « §2.4 — périmètre »
-n’est présent dans le dépôt.
-Les créations dans l’administration
-utilisent ce régime : N étampes par achat direct, dont N − 1 bonus, dans le
-compteur commun `nombre_cafes_fidelite`. Une promotion est limitée ou hebdomadaire,
-avec fin facultative pour la récurrence. La portée réseau inclut les futures
-succursales; une sélection de cafés utilise toujours `PromotionSuccursale`.
+[0020 — coût](adr/0020-COUT_PROMOTIONS.md).
+
+```mermaid
+erDiagram
+    Promotion ||--o{ PromotionSuccursale : concerne
+    Succursale ||--o{ PromotionSuccursale : participe
+    Promotion ||--o{ ChoixPromotion : autorise
+    Succursale ||--o{ ChoixPromotion : choisit
+    Client ||--o{ CompteurPromotion : possede
+    Promotion ||--o{ CompteurPromotion : suit
+    Client ||--o{ TransactionCafe : effectue
+    Succursale ||--o{ TransactionCafe : enregistre
+    Promotion |o--o{ TransactionCafe : appliquee
+    TransactionCafe ||--o| AnnulationTransaction : compensee
+```
+
+Les nouvelles promotions utilisent le régime `bonus`. `Promotion.frequence`
+définit une période avec fin obligatoire ou un jour de la semaine avec fin
+facultative. Les [dates](adr/0027-DEBUT_PROMOTION.md) sont inclusives dans
+le fuseau de Toronto. La portée `reseau` inclut les futures succursales.
+Une sélection de cafés utilise `PromotionSuccursale`. La fréquence, le jour,
+le nombre d’étampes et la portée sont configurables dans l’administration
+avant [utilisation](adr/0028-MODIFICATION_PROMOTION.md).
 
 Il n’y a aucun cumul. Une limitée peut remplacer une récurrente selon son choix
 explicite `priorite_recurrence`, éventuellement remplacé par un `ChoixPromotion`
@@ -512,12 +541,33 @@ récurrente est retenue, la limitée reste inactive pendant toute sa période. L
 gérants peuvent gérer les nouvelles promotions locales et les choix de leurs
 cafés, sans modifier les promotions réseau.
 
-Le champ `etampes_bonus` de `CompteurPromotion` suit les bonus nets des nouvelles
-promotions. Les transactions conservent la promotion unique, les bonus et le
-`seuil_fidelite_applique`. Les récompenses font partie de la réserve commune et
-restent utilisables après la fin de la promotion. Les rapports et exports
-présentent les bonus accordés/annulés/nets et leur équivalent théorique en cafés,
-calculé avec les seuils enregistrés, indépendamment du filtre des types de cafés.
+**Calcul à la caisse.** [`promotion_courante`](../src/CafeDolbeau/promotions.py)
+choisit l’offre applicable à la succursale. Dans la transaction atomique,
+[`ajouter_cafes`](../src/CafeDolbeau/services.py) détermine la quantité `q`
+achetée directement après consommation éventuelle des réserves. Pour une
+offre de `N` étampes par achat, le client reçoit `q × N` étampes communes,
+dont `q × (N − 1)` bonus. Sans offre, `N = 1`. Seule la partie achetée
+augmente `nombre_cafes_achetes`. Le service compte les seuils franchis
+et crédite les récompenses dans la réserve commune.
+
+Par exemple, une carte de dix cafés avec son gratuit couvre onze cafés sur
+douze. Avec une offre triple, la ligne de consommation des onze cafés
+n’a aucune promotion. La ligne d’achat du douzième reçoit trois étampes,
+dont deux bonus. Si le client avait neuf étampes au seuil de dix, il en a
+maintenant douze et reçoit un gratuit. Cette récompense porte aussi la
+promotion, sans bonus supplémentaire. Voir l’[ADR-0026](adr/0026-CREDITS_ET_TRACE_PROMOTION.md).
+
+`CompteurPromotion.etampes_bonus` suit les bonus nets du client pour cette
+promotion. Une [annulation](adr/0029-ANNULATION_BONUS.md) retire les
+variations enregistrées sans créer de dette. L’arrêt de la promotion
+laisse les récompenses communes disponibles.
+
+**Rapports.** [`generer_rapport`](../src/CafeDolbeau/rapports.py) compte les
+bonus à la date d’achat et les retraits à la date d’annulation. Il additionne
+les bonus signés divisés par le seuil de chaque achat. Dans l’exemple,
+deux bonus au seuil de dix valent 0,2 café théorique. Le rapport HTML et
+l’export Excel séparent chaque café du total de la sélection. Ce calcul est
+indépendant du filtre des types de transactions.
 
 **Compatibilité :** les paragraphes suivants décrivent les promotions du régime
 historique, conservées sans conversion. Elles remplacent la fidélité normale par
@@ -533,7 +583,7 @@ Le modèle `Promotion` est constitué des attributs suivants :
 - **date_fin** : La date de fin de la promotion.
 - **annulee_le** : La date d'annulation de la promotion (`NULL` si elle n'est pas annulée).
 - **annulee_par** : L'identifiant de l'employé qui a annulé la promotion (`NULL` si elle n'est pas annulée).
-- **motif_annulation** : Le motif de l'annulation, par exemple : « La compagnie partenaire est associée à XQC » (chaîne vide si aucun motif n'est renseigné).
+- **motif_annulation** — Motif facultatif de l’arrêt.
 
 Pour affecter les promotions aux succursales, le modèle `PromotionSuccursale` est utilisé. Ce modèle est constitué des attributs suivants :
 
@@ -548,8 +598,8 @@ Chaque promotion a son propre compteur, indépendant du compteur de base des caf
 - **id** : La clé primaire.
 - **promotion_id** : L’identifiant de la promotion référencée par la clé étrangère `promotion`.
 - **client_id** : L’identifiant du client référencé par la clé étrangère `client`.
-- **cafes_gratuits** : Nombre de café gratuit obtenu dans la promotion
-- **progression** : Nombre de café accumulés pour la promotion
+- **cafes_gratuits** — Nombre de cafés gratuits disponibles dans cette promotion historique.
+- **progression** — Nombre de cafés accumulés vers la prochaine récompense.
 
 
 De cette manière, un même client retrouve son compteur dans les différentes
@@ -582,7 +632,20 @@ Pour préserver l'intégrité des données de la `V1`, les champs ajoutés accep
 
 ### Migration des données (V2 -> V3)
 
-Pour préserver l'intégrité des données de la `V2`, les transactions sont tous enregistrés comme étant dans la succursale #1. Tous les employés sont attribués à la succursale #1. Pour les autres attributs qui peuvent être nullable qui ont étés ajoutés ils sont mis à NULL.
+La migration rattache les transactions de la V2 à la succursale nº 1.
+Les employés existants y sont affectés. Les nouveaux champs facultatifs
+sans valeur historique restent à `NULL`.
 
 Les étapes, les précautions et les résultats de notre vérification sont
 présentés dans la [procédure de migration V2 → V3](migration.md#migrer-les-données-de-la-v2-vers-la-v3).
+
+### Migration des données du D4 vers la V5
+
+La [migration 0021](../src/CafeDolbeau/migrations/0021_promotions_etampes.py)
+conserve le régime historique des promotions existantes. Les anciennes
+transactions ont zéro bonus et aucun seuil promotionnel enregistré. Les
+nouvelles promotions créées par l’administration utilisent le régime `bonus`.
+Le [test de migration](../src/CafeDolbeau/test/test_promotions_etampes.py)
+vérifie la conservation des soldes sur PostgreSQL de test. Le
+[transfert vers RDS](deploiement.md#transférer-les-données-du-d4) exige en
+plus de comparer les données réelles des deux bases.

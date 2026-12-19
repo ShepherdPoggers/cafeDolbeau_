@@ -62,7 +62,10 @@ class TransactionCafeTests(EmployeConnecteMixin, TestCase):
         self.assertEqual(data["gratuits"], 1)
         self.assertIn("Cafés gratuits", data["historique"])
         self.assertIn("Cafés prépayés consommés", data["historique"])
-        self.assertTrue(any("felicitations" in message["tags"] for message in data["messages"]))
+        self.assertEqual(
+            [message["texte"] for message in data["messages"] if "felicitations" in message["tags"]],
+            ["Félicitations ! Un café gratuit est accordé."],
+        )
         self.assertEqual(TransactionCafe.objects.count(), 4)
         response = self.client.get(self.url)
         self.assertNotContains(response, "La transaction de cafés a été enregistrée.")
@@ -106,7 +109,7 @@ class TransactionCafeTests(EmployeConnecteMixin, TestCase):
             nombre_cafes_fidelite=9, nombre_cafes_achetes=9, nombre_cafes_prepayes=1
         )
         response = self.client.post(self.url, {"quantite": 4, "type_transaction": "utilise"}, follow=True)
-        self.assertContains(response, "Fecilication un café gratuit est accordé")
+        self.assertContains(response, "Félicitations ! Un café gratuit est accordé.", count=1)
         self.personne.refresh_from_db()
         self.assertEqual(self.personne.nombre_cafes_prepayes, 0)
         self.assertEqual(self.personne.nombre_cafes_gratuits, 1)

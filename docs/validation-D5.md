@@ -1,4 +1,4 @@
-# Validation du code D5 §4 — 18 décembre 2026
+# Validation du 18 décembre 2026 — [résultats actualisés le 19 décembre](deploiement.md#vérification)
 
 ## Complément — client HTTP du déploiement et refus BIC
 
@@ -342,7 +342,7 @@ des secrets passent. Les trois tests de verrou réseau PostgreSQL sont écrits
 mais n'ont pas été exécutés ici. SQLite en mémoire n'est qu'une vérification
 complémentaire, pas un remplacement de la suite prescrite sur PostgreSQL.
 
-## Vérifications bloquées et preuves restantes
+## Vérifications bloquées le 18 décembre et preuves restantes à cette date
 
 La commande prescrite a été tentée, puis retentée avec demande d'escalade :
 

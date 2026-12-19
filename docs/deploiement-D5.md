@@ -1,4 +1,4 @@
-# Déployer Café Dolbeau sur AWS — ALB, deux EC2 et RDS
+# Procédures détaillées du [déploiement V5](deploiement.md)
 
 Exécuter les commandes depuis la racine de votre clone, dans un terminal Bash
 (Linux, WSL2 ou macOS). Utiliser votre propre dépôt GitHub, votre compte AWS et
@@ -13,18 +13,18 @@ Choisir le parcours correspondant à votre situation :
 | Installation D4 existante avec PostgreSQL sur EC2 | `initial` | Préparer les accès et mettre à jour le bootstrap, puis transférer les données |
 | Installation D5 déjà en service | `rolling` | Vérifier les accès et le runner, puis lancer la mise à jour |
 
-## Infrastructure déployée
+## Infrastructure prévue
 
 ```text
-Internet → Cloudflare proxy HTTPS → ALB HTTPS / ACM
-                                    ├→ EC2 #1 Nginx:8080 → Django
-                                    └→ EC2 #2 Nginx:8080 → Django
-                                            └→ RDS PostgreSQL:5432 TLS
+Internet → Cloudflare HTTPS → ALB HTTPS / ACM
+                               ├→ EC2 1 Nginx:8080 → Django ─┐
+                               └→ EC2 2 Nginx:8080 → Django ─┤
+                                              RDS privé ←────┘ TLS 5432
 ```
 
-L'EC2 et le disque D4 gardent leurs adresses Terraform; le sous-réseau existant
-et son AZ restent inchangés. La seconde EC2 utilise une autre AZ et la même AMI.
-Les deux EC2 deviennent des `t3.micro`, sans Auto Scaling. Les IP publiques
+En cas de transfert, l’EC2 et le disque D4 gardent leurs adresses Terraform,
+leur sous-réseau et leur zone. La seconde EC2 utilise une autre zone et la même AMI.
+Les deux EC2 sont des `t3.micro`, sans Auto Scaling. Les IP publiques
 servent aux sorties; après bascule aucun accès direct 80/443 ni SSH n'est permis.
 Les seules entrées sont Internet → ALB 80/443, groupe ALB → EC2 8080 et groupe
 EC2 → RDS 5432. RDS a deux sous-réseaux privés mais reste **Single-AZ**.
@@ -49,14 +49,14 @@ aucun arrêt automatique n'est prévu.
 2. Installer Git, Python 3.12, GitHub CLI, AWS CLI v2 et Terraform 1.11.4.
    Préparer un runner Ubuntu x64 avec Docker Engine, Compose et Buildx.
    Les commandes par système sont dans la section
-   [Installer les outils](deploiement.md#2-installer-les-outils) du guide existant.
+   [Installer les outils](deploiement-D4.md#2-installer-les-outils) du guide historique.
 3. Copier le projet dans votre dépôt, cloner ce dépôt et connecter GitHub CLI
-   selon [Créer le dépôt personnel](deploiement.md#3-créer-le-dépôt-personnel-et-la-clé-ssh).
+   selon [Créer le dépôt personnel](deploiement-D4.md#3-créer-le-dépôt-personnel-et-la-clé-ssh).
    Sélectionner votre dépôt avec `gh repo set-default PROPRIETAIRE/DEPOT`.
    Pour D5, le lanceur utilise ce dépôt ou l'option `--repo`; aucune configuration
    privée locale n'est nécessaire pour le sélectionner.
 4. Ouvrir une session AWS et créer le bucket d'état et le rôle GitHub selon
-   [Amorcer AWS et la fédération GitHub](deploiement.md#5-amorcer-aws-et-la-fédération-github).
+   [Amorcer AWS et la fédération GitHub](deploiement-D4.md#5-amorcer-aws-et-la-fédération-github).
    Fournir vos propres valeurs `--repository`, `--owner-id` et `--repository-id`
    à `infra/scripts/bootstrap.py`; ne pas conserver les identifiants par défaut
    du dépôt d'origine. Revoir les permissions avant de les appliquer.
@@ -64,7 +64,7 @@ aucun arrêt automatique n'est prévu.
    les variables et secrets du tableau ci-dessous. Pour une installation neuve,
    choisir un bucket d'état propre à cette installation et `ACM_READY=false`.
 6. Installer et démarrer le runner suivant
-   [Installer le runner Linux x64](deploiement.md#7-installer-et-démarrer-le-runner-linux-x64).
+   [Installer le runner Linux x64](deploiement-D4.md#7-installer-et-démarrer-le-runner-linux-x64).
    Vérifier qu'il est en ligne dans votre dépôt.
 
 Utiliser ces sections pour les prérequis uniquement, puis revenir à ce guide.
@@ -78,14 +78,14 @@ D4 et le transfert local par SSH du guide historique ne sont pas nécessaires.
    un état vide, remplacer l'EC2 ni retirer `prevent_destroy`. La protection du
    plan refuse la suppression ou le remplacement des EC2, disques EBS et RDS,
    ainsi que l'affaiblissement des protections RDS.
-2. Revoir la modification de `infra/bootstrap/main.tf` avec les paramètres
-   réels du dépôt utilisés au D4. Elle ajoute ALB, ACM, RDS et Access Analyzer,
-   en conservant le sujet OIDC `production` du D4.
-   Avant toute application du bootstrap, sauvegarder son plan, produire son
-   JSON avec `terraform show -json`, puis lancer
-   `python3 infra/scripts/validate-policies.py CHEMIN_DU_PLAN.json`.
-   Revoir la totalité du diff et des permissions, puis appliquer **ce plan**
-   avec un opérateur autorisé selon le parcours bootstrap D4.
+2. Revoir `infra/bootstrap/main.tf` et les permissions ALB, ACM, RDS et IAM.
+   Pour un D4 existant, `--plan-existing` conserve le sujet OIDC `production`,
+   sauvegarde le plan et exécute `validate-policies.py` avant la revue.
+   Pour un premier amorçage, `bootstrap.py` initialise le bucket et lance
+   `terraform apply` en mode interactif. Il ne sauvegarde pas ce premier plan
+   et ne lance pas automatiquement Access Analyzer. L’opérateur autorisé
+   doit vérifier les politiques et la confiance OIDC avant de confirmer.
+   Si une politique ne peut pas être validée, arrêter avant l’application.
 3. Utiliser l'environnement GitHub **production**. Pour un D4 existant, conserver
    ses secrets et variables. Le lanceur attend le calcul réussi du plan, télécharge
    son paquet, affiche le texte intégral et attend Entrée après revue.

@@ -1,547 +1,514 @@
-# AI-USAGE
+# Utilisation de l’IA — Café Dolbeau
 
-Le modèle utilisé dans ce projet est `GPT6-ASTRA`
+L’IA a généré la majorité du code de Café Dolbeau sous notre direction,
+étape par étape. Nous lui avons aussi confié la rédaction de tous les tests
+automatisés. Nous avons rédigé nous-mêmes la première version du
+[README](README.md), puis demandé à l’IA de la retravailler.
 
-Pour ce projet la majorité du code écrit à été généré. Cependant, il n'a pas été généré en une seule fois, nous avons guidé l'IA générative pas à pas pour s'assurer que tout fonctionne comme on le souhaitais.
-Les test automatisés ont tous étés écrit par le modèle en même temps pour valider sa sortie, nous n'avons aucune participation dans cette partie.
-
-Le README.MD à premièrement été écrit à la main puis retravailler par le llm. 
+**Modèle indiqué dans le journal initial —** `GPT6-ASTRA`.
 
 ## Devoir 5
 
-### D5 §4 — contrôle public bloqué par Browser Integrity Check — 18 décembre 2026
+Du 17 au 19 décembre 2026, nous avons travaillé avec Codex sur les promotions
+et le déploiement de Café Dolbeau. Nous avons défini les règles métier,
+tranché les questions soulevées par l’agent et choisi les solutions à mettre
+en œuvre. L’agent a rédigé le code, les tests et une partie de la documentation.
+Il a aussi mis en forme ce journal à partir de nos échanges.
 
-- **Preuves :** le journal du plan `50414203321`, job `155547952848`, montre
-  dix tests Terraform réussis, puis HTTP 403 du contrôle public en `rolling`
-  avec ouverture demandée. L'équipe transmet l'événement Cloudflare
-  18:58:41 EST, Ray `a6c21df5b9e6dd26` : service Browser Integrity Check,
-  client `Python-urllib/3.12`, méthode GET, chemin `/healthz`. La cause est
-  ainsi confirmée par l'événement, sans l'inférer du seul statut HTTP.
-- **Correction :** les contrôles préalables et finaux envoient le client
-  descriptif `CafeDolbeau-Deployment/1.0` et acceptent JSON, suivant la
-  recommandation officielle Cloudflare. Diagnostic HTTP masquant corps,
-  cookies et détails réseau; statut, Ray ID filtré et défi éventuel conservés.
-  Réponse 200 et contrôle public toujours obligatoires avant ouverture.
-- **Validation :** 145 tests d'infrastructure, 143 réussis et 2 ignorés;
-  20 tests de protection réussis. Aucun changement Terraform ou applicatif.
-  Aucune règle Cloudflare modifiée par l'agent; aucun pipeline relancé, commit
-  ou push effectué. Acceptation du nouveau client et revue humaine à effectuer.
+- [Trois refus argumentés](#trois-refus-argumentés)
+- [Déploiement et incidents](#déploiement-et-incidents)
+- [Revue humaine du diff des promotions](#revue-humaine-du-diff-des-promotions)
+- [Autres revues techniques](#autres-revues-techniques)
+- [Vérification avant la remise](#vérification-avant-la-remise)
+- [Réflexion personnelle](#réflexion-personnelle)
 
-### D5 §4 — test D4 hérité pendant le plan de bascule — 18 décembre 2026
+### Méthode de travail et protections
 
-- **Preuves observées :** HTTPS est créé dans `50410911029`; le plan de
-  bascule `50411058554` échoue dans `terraform test`, avant tout transfert
-  ou application. Journal GitHub du job `155537316929` : test D4 attendant
-  t3.small et ports 80/443, mais héritant de la phase `cutover`. Les erreurs
-  d'index viennent des règles D4 absentes dans cette phase, conformément au D5.
-- **Correction :** phase `prepare` explicitement définie dans les variables
-  des tests, sans retirer les assertions D4. Scénario `cutover` explicite
-  ajouté à côté des scénarios D5 déjà présents. Aucun comportement déployé
-  ni contrôle du plan n'est changé pour faire passer les tests.
-- **Reprise :** `--retry-plan --ref main` vérifie le run et ses jobs, refuse
-  toute application exécutée ou incertaine, archive le suivi et reprend la
-  même étape avec un nouveau SHA publié et un nouveau plan à revoir. Aucune
-  progression réelle modifiée par l'agent, aucune relance AWS/GitHub effectuée.
-- **Décision humaine conservée :** après discussion, l'équipe confirme le
-  plan initial avec proxy Cloudflare devant ALB; aucune modification visant
-  à conserver le tunnel n'a été effectuée. Les confirmations par Entrée
-  restent celles de l'ADR-0025. Revue humaine du diff à effectuer; résultats
-  réellement exécutés consignés dans le rapport de validation.
+**17 décembre 2026.** L’agent nous a proposé de rédiger des consignes, de
+tenir un journal ou de combiner les deux avec des contrôles automatisés.
+Nous avons retenu la troisième option et décidé de relire le prochain
+changement de l’application, celui des promotions.
 
-### D5 §4 — confirmations par Entrée — 18 décembre 2026
+Les [consignes du projet](AGENTS.md) demandent à l’agent de relever les
+ambiguïtés avant de proposer un plan. Nous avons exigé une fiche de décision
+(ADR) par demande numérotée. Après l’implémentation et les tests, nous
+avons examiné des extraits du diff pour vérifier les choix retenus.
 
-- **Décision humaine :** l'équipe demande de confirmer les vérifications du
-  lanceur par Entrée, sans devoir écrire `APPLIQUER`. L'ADR-0025 consigne
-  cette décision avant modification et complète l'ADR-0023 sans le réécrire.
-- **Implémentation :** Entrée accepte les confirmations; le mot historique
-  sans distinction de casse et `oui`/`o` sont acceptés. `non`/`n` arrête en
-  conservant la progression. Une réponse inconnue redemande la confirmation;
-  EOF et Ctrl+C n'approuvent rien. Le plan reste affiché et lié à l'application
-  par son ID et ses empreintes; aucun contrôle du plan n'est retiré.
-- **Reprise :** après refus de revue, la commande sans options reprend sur
-  le plan conservé. `--replan-prepare` reste réservé à une application échouée.
-  Documentation et tests de confirmation adaptés; résultats dans le rapport
-  de validation. Aucun déploiement, commit ou push effectué par l'agent.
-  Revue humaine du diff et essai interactif réel restent à effectuer.
+Nous avons interdit à l’agent de lire les fichiers d’environnement privés
+et de réécrire les migrations ou les ADR déjà versionnés. Seul `.env.example`
+peut servir de référence pour la configuration. Le commit `afa90a8` regroupe
+les consignes, le journal, les [protections Codex, Git et CI](docs/hooks.md)
+et les changements liés aux promotions.
 
-### D5 §4 — abandon de l'exigence de sept jours — 18 décembre 2026
+Le [contrôle du plan Terraform](infra/scripts/check-plan.py) protégeait déjà
+les instances EC2, les volumes EBS et leurs rattachements contre la suppression
+et le remplacement. Il refusait aussi les modifications du disque racine.
+Nous avons conservé ce contrôle. Il ne couvre ni les suppressions de données
+SQL ni les commandes Docker exécutées manuellement.
 
-- **Décision humaine :** après explication que les sept jours viennent du
-  plan initial et non de B8, l'équipe demande de retirer cette contrainte.
-  L'[ADR-0024](docs/adr/0024-RETENTION_RDS_D5.md) consigne cette décision avant
-  modification du code et remplace cette partie de l'ADR-0021, sans réécrire
-  les anciens ADR. Les sauvegardes automatisées et la restauration restent
-  exigées par le devoir.
-- **Implémentation :** un jour de rétention dans Terraform; seuil positif
-  obligatoire dans le contrôle du plan. Les tests acceptent un jour ou plus,
-  refusent zéro, valeur négative, absente ou inconnue, et conservent les refus
-  des autres protections RDS. Guide de restauration adapté à un jour.
-- **Limite :** AWS documente un jour comme valeur par défaut API et zéro
-  comme désactivation des sauvegardes; la limite exacte du plan gratuit du
-  compte n'est pas attestée. L'acceptation de cette création reste à vérifier
-  dans AWS. Aucun déploiement, commit ou push lancé par l'agent; nouveau plan
-  et revue humaine du diff requis. Résultats réels dans le rapport de validation.
-
-### D5 §4 — commit refusé pour deux ADR existants — 18 décembre 2026
-
-- **Signalement :** le hook Git refuse les modifications des ADR-0022 et
-  ADR-0023. Leur diff remplace uniquement le libellé `D5 §4` par `§5.4`.
-- **Correction :** retirer ces deux modifications de l'index sans changer
-  leurs fichiers locaux, puis indexer explicitement les autres corrections.
-  Les ADR historiques ne sont pas réécrits dans le commit; aucun hook n'est
-  désactivé. Ne pas utiliser `git add .` tant que ces modifications locales
-  restent présentes. Aucun commit ni push effectué par l'agent.
-
-### D5 §4 — préparation partielle, permission ALB et reprise — 18 décembre 2026
-
-- **Preuve :** l'équipe a approuvé le plan puis lancé l'application
-  `50403555572`. Le journal du job `155511974634`, consulté via GitHub,
-  montre des créations réussies (dont EC2 #2 et ACM), puis un refus ALB pour
-  `ec2:ValidateSecurityGroupQuotasForInterface` et un refus RDS
-  `FreeTierRestrictionError` sur la rétention de sept jours.
-- **Correction :** ajout de la seule action EC2 manquante dans la politique
-  limitée à la région. Option `--replan-prepare` pour vérifier l'échec distant,
-  archiver le suivi et demander un nouveau plan après échec partiel, avec
-  nouvelle revue et confirmation; refus pendant une bascule ou un run actif.
-  Aucun état Terraform, ressource ou historique supprimé.
-- **Décision en attente :** conserver les sept jours et changer le plan du
-  compte AWS, ou décider explicitement d'une autre rétention après vérification
-  des restrictions. La question a été présentée à l'équipe; aucune réponse ni
-  modification de cette décision n'est inventée. Protection RDS inchangée.
-- **Validation réelle :** 127 tests d'infrastructure (125 réussis, 2 ignorés),
-  20 tests de protection réussis, format Terraform conforme. Access Analyzer
-  tenté sur la politique candidate sans attachement : connexion au service
-  AWS Sign-In impossible, même hors bac à sable; politique non validée.
-  `terraform validate` échoue au démarrage du fournisseur, également hors
-  bac à sable. Le vérificateur des fichiers protégés refuse deux modifications
-  d'ADR déjà indexées avant cette intervention; l'agent ne les a pas touchées.
-  Revue humaine, validation IAM et nouveau plan restent à effectuer.
-
-### D5 §4 — préparation de la mise à jour IAM D4 — 18 décembre 2026
-
-- **Preuve transmise par l'équipe :** la liste des actions de la politique
-  `terraform-and-deployment` installée dans AWS n'inclut ni RDS, ALB, ACM ni
-  Access Analyzer; c'est la politique D4, alors que le code bootstrap D5 est
-  présent dans Git. Aucune politique gérée attachée n'a été inspectée.
-- **Correction et procédure :** mode `bootstrap.py --plan-existing` qui exige
-  le bucket/état D4 et le bon compte, sauvegarde cet état dans un dossier privé,
-  refuse création/suppression/remplacement et changement de confiance OIDC,
-  produit le plan sauvegardé puis lance la validation IAM avant sa revue.
-  L'application reste une commande distincte sur le plan exact après revue.
-- **Validation :** quatre tests ciblés (garde-fous, compte/état, absence de
-  mutation de bucket et d'application) réussis. Résultats complets et limites
-  dans `docs/validation-D5.md`. Aucun accès IAM modifié par l'agent et aucun
-  résultat Access Analyzer réel inventé; revue humaine à effectuer.
-
-### D5 §4 — diagnostic du premier plan distant — 18 décembre 2026
-
-- **Signalement :** le plan GitHub `50398458736` échoue après les tests.
-  Lecture du journal par le connecteur GitHub après échec réseau de la CLI.
-- **Constats :** runner actif, 371 tests Django et 11 JavaScript réussis,
-  contrôle proxy D5 réussi, Terraform valide et 9 tests Terraform réussis.
-  Le précontrôle échoue sur `rds describe-db-engine-versions`; son message
-  masquait le code AWS. Une permission RDS manquante est une hypothèse,
-  pas encore un refus AccessDenied confirmé.
-- **Correction :** le précontrôle restitue seulement le code AWS et des
-  indications ciblées pour permissions ou session expirée, sans imprimer
-  l'erreur arbitraire complète. Aucun droit IAM ni ressource AWS modifié.
-- **Reprise :** l'état local contient bien l'ID de cette exécution en échec;
-  aucune suppression de progression ni nouvelle demande effectuée par l'agent.
-  Revue humaine du diff à faire, puis diagnostic des permissions réellement
-  attachées au rôle avant de redemander un plan.
-
-### D5 §4 — environnement `production` unique — 18 décembre 2026
-
-- **Décision humaine :** l'équipe choisit explicitement l'environnement
-  `production` existant, après proposition d'une revue dans le terminal.
-  [ADR-0023](docs/adr/0023-ENVIRONNEMENT_PRODUCTION.md) rédigé avant le changement.
-- **Implémentation :** deux exécutions par étape (plan puis application),
-  affichage du plan et confirmation `APPLIQUER`, paquet lié au SHA, options,
-  configuration et ID d'exécution par empreintes. Le contrôle de provenance
-  et les protections Terraform/IAM restent requis avant application. L'ancien
-  contrôle d'environnement de revue est remplacé conformément à la décision.
-- **Portée :** aucune configuration GitHub/AWS modifiée par l'agent; aucun
-  déploiement déclenché. La confirmation locale ne garantit pas un second
-  relecteur distinct; revue humaine du diff et du plan à consigner par l'équipe.
-- **Validation :** tests adaptés au nouveau mécanisme et cas d'altération,
-  refus, interruption et changement de configuration ajoutés; résultats
-  réels dans `docs/validation-D5.md`. Les entrées antérieures sont historiques.
-
-### D5 §4 — diagnostic de l'environnement de revue — 18 décembre 2026
-
-- **Retour humain :** le lancement `initial` s'arrête sur l'API
-  `production-apply` avec une erreur générique qui masque le diagnostic.
-- **Correction :** messages ciblés pour environnement absent/inaccessible,
-  authentification, droits/forfait et réseau; lien vers les réglages et
-  rappel qu'aucun secret n'est à recopier. Le contrôle de revue est conservé.
-- **Limite observée :** les deux essais de lecture API depuis l'agent, dont un
-  hors du bac à sable, échouent sur la connexion à `api.github.com`. L'absence
-  de l'environnement dans le compte n'est donc pas confirmée. Aucun réglage
-  GitHub ni déploiement AWS modifié; revue humaine du diff à faire.
-
-### D5 §4 — installation sans D4 — 18 décembre 2026
-
-- **Demande et décision humaines :** après explication de la dépendance au D4,
-  l'équipe demande d'ajouter le mode d'installation neuve. Décision consignée
-  avant l'implémentation dans l'[ADR-0022](docs/adr/0022-INSTALLATION_D5_NEUVE.md),
-  qui complète le parcours de transfert sans modifier l'ADR précédent.
-- **Implémentation :** choix `fresh` dans le lanceur, phases pipeline et
-  Terraform `fresh_prepare`/`fresh`, refus d'état D4/D5 existant, création
-  directement en t3.micro avec accès EC2 filtrés, contrôle de base vide puis
-  migrations uniques, maintenance jusqu'à validation DNS et ouverture explicite.
-  Les protections EC2/EBS/RDS et la revue du plan sont conservées.
-- **Limites :** backend/IAM, runner et configuration GitHub préalables; premier
-  compte via SSM et commande Django interactive, aucune donnée de démonstration.
-  Une installation neuve ne prouve pas le transfert B4 d'un D4 existant. Aucun
-  appel AWS de déploiement ni modification GitHub exécuté par l'agent.
-- **Validation et revue :** nouveaux tests sur les états existants, le refus
-  d'une base non vide/injoignable, l'ordre des migrations et l'absence d'import.
-  Résultats réels dans `docs/validation-D5.md`; revue humaine du diff à faire.
-
-### Lanceur unique D5 — 18 décembre 2026
-
-- **Demande humaine :** retrouver une commande qui déploie correctement depuis
-  le même dépôt, comme auparavant; conserver la configuration GitHub existante.
-- **Implémentation :** `infra/scripts/deployer.py` enchaîne les phases initiales
-  sur un SHA distant figé, suit les pipelines et conserve leur ID pour la
-  reprise; après bascule, propose le déploiement courant. Les variables et noms
-  de secrets sont vérifiés dans `production`, sans copie de secrets. Le suivi
-  historique expose aussi les entrées D5 et ne lit plus de fichier privé.
-- **Limites conservées :** bootstrap IAM et règles de revue préalables; revue
-  des plans et changements DNS guidés; arrêt sur échec ou dispatch incertain,
-  sans nouvelle tentative de transfert automatique. Aucun déploiement réel
-  lancé par l'agent. Revue humaine du diff à effectuer.
-- **Validation :** tests du parcours et des échecs ajoutés; résultats réellement
-  obtenus consignés dans `docs/validation-D5.md`.
-
-### Correction de la configuration GitHub D5 — 18 décembre 2026
-
-- **Retour humain :** l'équipe conteste la recopie des variables et rappelle
-  qu'elle réutilise le même dépôt et sa configuration existante.
-- **Correction :** les jobs de plan et d'application utilisent tous deux
-  `production`. Les variables sont chargées dans une étape, après activation de
-  cet environnement, puis transmises aux étapes suivantes par `GITHUB_ENV`.
-  Le job de revue dans `production-apply` ne requiert aucune recopie de variable
-  ou de secret et ne reçoit aucun accès AWS. Le sujet OIDC reste `production`.
-  Aucun secret ou paramètre GitHub réel n'a été lu ni modifié par l'agent.
-- **Revue humaine et vérification :** voir le complément du rapport de
-  validation; 81 tests d'infrastructure (79 réussis, 2 ignorés), 20 tests de
-  protection et les contrôles statiques passent. La revue humaine du nouveau
-  diff reste à faire.
-
-### D5 §4 — Deux EC2, ALB et RDS — 18 décembre 2026
-
-- **Besoins :** préparer dans le dépôt l'architecture et les preuves B1–B10,
-  sans modifier de ressource AWS. Conserver les données et les protections D4.
-- **Questions et décisions humaines :** l'équipe confirme l'annonce de correction
-  du D4; choisit Cloudflare en proxy devant ALB, les secrets GitHub existants,
-  des EC2 publiques filtrées et une maintenance pour le transfert. Elle a ensuite
-  explicitement demandé l'implémentation du plan détaillé proposé.
-- **Plan retenu :** conserver l'EC2/disque/VPC D4, ajouter une seconde EC2,
-  ALB/ACM et RDS privé; centraliser les migrations, déployer successivement,
-  comparer comptages et soldes, documenter restauration et vidéo. Décisions
-  consignées avant le code dans l'[ADR-0021](docs/adr/0021-DEPLOIEMENT_D5.md).
-- **Implémentation :** Terraform D5 avec préparation conservant D4, groupe cible
-  et RDS protégé; pipeline de plan sauvegardé et application après revue;
-  production D5 distincte des scripts historiques; configuration commune privée;
-  transfert vers une cible vide avec arrêt des écrivains, conservation du dump
-  et comparaisons; verrou PostgreSQL et marqueur de migration; drainage, contrôles
-  et reprise de bascule sans réimport. Maintenance conservée jusqu'à confirmation
-  du routage Cloudflare. Guide et scénario vidéo dans
-  [docs/deploiement-D5.md](docs/deploiement-D5.md).
-- **Correction pendant les vérifications :** cinq tests historiques de suivi
-  n'isolaient pas la racine du clone et ont tenté de lire sa configuration privée;
-  l'accès a été refusé par les permissions, aucun contenu n'a été obtenu.
-  Leur racine utilise maintenant un répertoire temporaire. Les assertions de
-  comportement existantes ont été conservées.
-- **Vérification :** résultats et limites dans
-  [docs/validation-D5.md](docs/validation-D5.md). Les tests Docker/PostgreSQL,
-  le fournisseur Terraform local et les preuves AWS ne sont pas déclarés réussis.
-- **Revue humaine du diff :** à faire. Aucun nom de relecteur, avis, commit de
-  revue ou résultat réel de bascule/restauration n'est inventé. Ajouter les SHA
-  d'implémentation et de correction après création des commits et revue.
-
-### Méthode retenue
-
-Les consignes de l’agent sont versionnées dans [AGENTS.md](AGENTS.md), à relire à
-chaque session. Pour chaque changement, nous conservons les besoins, les zones
-grises, nos décisions, le plan, l’implémentation, les validations et une revue
-humaine du **diff**. Les éléments ci-dessous marqués « À compléter » ne sont pas
-des actions déjà réalisées.
-
-### Mise en place du dispositif — 17 décembre 2026
-
-- **Besoins :** encadrer l’agent pour le Devoir 5 avec des règles propres à Café
-  Dolbeau et des preuves de la direction humaine du travail.
-- **Questions et réponses :** l’agent a proposé des consignes seules, un journal
-  seul ou un dispositif complet; l’équipe a choisi le dispositif complet. Elle
-  a choisi de baser la revue sur le prochain changement plutôt que sur un ancien
-  commit. Elle a accepté les critères issus de l’extrait du devoir et pourra
-  fournir un barème plus précis.
-- **Décision et plan :** l’équipe a demandé l’implémentation du plan « Encadrer et
-  documenter l’utilisation de l’IA — Devoir 5 » : créer les consignes, préparer le
-  journal et vérifier la protection existante sans déploiement.
-- **Implémentation :** ajout de `AGENTS.md` et de cette section, sans modification
-  du comportement applicatif. Commit de mise en place : **à compléter après
-  création du commit**.
-- **Validation :** résultats des vérifications consignés plus bas.
-- **Revue humaine :** à faire; cette entrée ne constitue pas la revue obligatoire
-  du prochain changement.
-
-### Protection automatisée existante
-
-Le workflow [.github/workflows/deploy.yml](.github/workflows/deploy.yml) soumet le
-plan Terraform JSON à [infra/scripts/check-plan.py](infra/scripts/check-plan.py)
-avant d’appliquer le plan sauvegardé. Le contrôle refuse :
-
-- Toute action contenant `delete` pour `aws_instance`, `aws_ebs_volume` et
-  `aws_volume_attachment`, y compris un remplacement dans les deux ordres.
-- Une modification de `root_block_device` d’une instance lorsque les états
-  avant et après sont présents.
-
-Il autorise notamment les créations et les opérations sans changement. Son
-périmètre est limité à ces contrôles du plan : il ne protège pas les suppressions
-de données SQL, les commandes Docker manuelles ou les autres types de ressources.
-Il ne remplace donc pas les sauvegardes ni la revue humaine.
-
-Les cas synthétiques sont déjà définis par `PlanProtectionTests` dans
-[infra/tests/test_pipeline.py](infra/tests/test_pipeline.py). Commande reproductible,
-depuis la racine, sans appel AWS ni déploiement :
+L’agent a exécuté les commandes suivantes depuis la racine du dépôt.
 
 ```bash
 python3 -m unittest discover -s infra/tests -p test_pipeline.py -k PlanProtectionTests -v
+python3 -m unittest discover -s scripts/tests -p test_protections.py -v
 ```
 
-### Vérifications de la mise en place — 17 décembre 2026
+Les [3 tests du plan](infra/tests/test_pipeline.py) et les
+[20 tests des protections](scripts/tests/test_protections.py) ont réussi.
+Un de ces tests vérifie que le hook Git bloque réellement un commit dans
+un dépôt temporaire. La [revue du 19 décembre](#protections-et-documentation)
+précise les limites observées dans notre copie du dépôt.
 
-- La commande ciblant `PlanProtectionTests` ci-dessus a réussi : **3 tests**,
-  couvrant les créations et absences de changement autorisées, les suppressions
-  et remplacements refusés des trois types protégés, et la modification refusée
-  du disque racine.
-- Vérification locale par script Python : les chemins et liens locaux cités
-  existent; le contenu initial de `AI-USAGE.md` est conservé intégralement.
-- `git diff --check` et `git diff --cached --check` : aucune erreur d’espacement
-  dans les modifications. Les deux fichiers documentaires sont indexés pour le
-  prochain commit; aucun commit n’a été créé par l’agent.
-- Suite applicative non exécutée : seuls des fichiers de documentation ont été
-  modifiés. Aucun déploiement ni accès AWS n’a été effectué.
-- Ces vérifications ont été effectuées par l’agent; la revue humaine reste à
-  effectuer et les réponses personnelles restent à rédiger par l’équipe.
+### Promotions configurables
 
-### Renforcement demandé par l’équipe — 17 décembre 2026
+**17 décembre 2026.** Nous voulions permettre aux gérants de programmer des
+promotions dans leurs cafés et au propriétaire d’en mesurer le coût.
+L’agent a comparé le code, les tests, la [conception](docs/conception.md)
+et l’[ADR-0011](docs/adr/0011-PROMOTIONS.md). Dans la V3, seul le propriétaire
+gérait les promotions. Chacune avait son seuil et sa réserve de cafés gratuits,
+et deux promotions ne pouvaient pas se chevaucher dans un même café.
 
-- **Besoin et décision humaine :** l’équipe demande des hooks, interdit à l’agent
-  de lire `.env` et impose de conserver les migrations et ADR déjà versionnés.
-  Seul `.env.example` sert à consulter la configuration.
-- **Plan retenu par l’agent :** hook Codex avant les outils, profil de permissions
-  local, hook Git avant commit et contrôle CI. Une nouvelle migration ou un
-  nouvel ADR reste permis. Les limites et étapes d’activation sont décrites dans
-  [docs/hooks.md](docs/hooks.md).
-- **Implémentation :** scripts de vérification sans lecture des secrets,
-  configurations des hooks et du profil, workflow CI, tests dans des dépôts
-  jetables et mise à jour des consignes. Références Git : à compléter après commit.
-- **Validation :** les 20 tests de `scripts/tests/test_protections.py` passent,
-  dont un vrai commit refusé par le hook Git dans un dépôt temporaire. La commande
-  est `python3 -m unittest discover -s scripts/tests -p test_protections.py -v`.
-  Aucun `.env` réel n’a été ouvert pour cette intervention.
-- **Activation :** `core.hooksPath=.githooks` est configuré sur ce clone. Le hook
-  Codex est installé, mais reste à approuver dans `/hooks`; le profil de
-  permissions doit être chargé dans une nouvelle session. Le contrôle CI sera
-  disponible après publication; son caractère obligatoire doit être configuré
-  dans les règles de branche GitHub. Aucun commit ni déploiement n’est effectué.
-- **Revue humaine et bilan de délégation :** à compléter par l’équipe après
-  lecture du diff. Les vérifications de l’agent ne constituent pas cette revue.
+#### Trois refus argumentés
 
-### Promotions du Devoir 5 — 17 décembre 2026
+**Refus 1 — Additionner les bonus de deux promotions simultanées.**
 
-**Statut : implémentation et validation par l’agent; revue humaine à effectuer.**
+L’agent avait d’abord proposé de cumuler les bonus. Nous avons refusé parce
+que le client aurait aussi reçu les bonus de la promotion écartée par le
+gérant. Nous avons retenu une seule promotion par achat. Dans le
+[cas de remplacement local](docs/revues/devoir5-promotions-initial.diff#L951-L963),
+le gérant choisit la promotion récurrente à trois étampes. Le client reçoit
+exactement trois étampes dans ce café. L’autre succursale continue d’appliquer
+la promotion à durée limitée. Voir l’[ADR-0018](docs/adr/0018-PROMOTIONS_CONFIGURABLES.md).
 
-#### Besoins, questions et décisions de l’équipe
+**Refus 2 — Reconstituer le suivi des bonus uniquement à partir des transactions.**
 
-La demande porte sur les promotions configurables (§2.1–2.4) : périodes,
-récurrences, droits locaux/réseau, fidélité commune, trace des bonus et rapport
-du coût. L’agent a inspecté le code, les tests, la conception et l’ADR-0011 avant
-de présenter les écarts. L’existant utilisait des seuils et réserves indépendants,
-interdisait les chevauchements et réservait l’administration au propriétaire.
+Sans compteur, il faudrait recalculer le total à partir des achats et des
+annulations. Nous avons gardé un compteur de bonus nets par client et par
+promotion, tout en versant les récompenses dans la réserve commune du réseau.
+Dans le [test de fusion](docs/revues/devoir5-promotions-initial.diff#L1055-L1064),
+les deux bonus du premier client et les trois du second sont regroupés sur
+un même compte. Quand on annule la fusion, les valeurs enregistrées avant
+l’opération permettent de rétablir les deux soldes d’origine.
+Voir l’[ADR-0019](docs/adr/0019-FIDELITE_PROMOTIONS.md).
 
-Les échanges ont fixé les règles suivantes :
+**Refus 3 — Recalculer le coût des promotions passées avec le seuil actuel.**
 
-- conserver les compteurs par promotion pour le suivi et utiliser la fidélité
-  commune pour les nouvelles récompenses;
-- conserver le prépayé et l’ancien régime sans conversion des soldes;
-- refuser les débuts passés; après utilisation, autoriser seulement le nom,
-  la prolongation et l’arrêt;
-- permettre une récurrence sans fin et une portée réseau incluant les futurs cafés;
-- appliquer une seule promotion, avec choix pour la période et exception locale
-  du gérant, y compris face à une récurrente réseau;
-- reprendre automatiquement la récurrence après fin ou arrêt de la limitée;
-- annuler sans dette pour une récompense déjà consommée;
-- présenter un équivalent théorique avec le seuil enregistré à l’achat.
+Un changement de seuil aurait modifié le rapport d’une période déjà terminée,
+même sans nouvel achat ni annulation. Nous avons donc retenu le seuil
+enregistré lors de chaque achat. Dans le [test du changement de seuil](docs/revues/devoir5-promotions-initial.diff#L1066-L1076),
+cinq bonus accordés au seuil de dix étampes représentent toujours 0,5 café
+théorique après le passage à vingt. Le nouveau seuil aurait ramené cette
+estimation à 0,25 café. Voir l’[ADR-0020](docs/adr/0020-COUT_PROMOTIONS.md).
 
-Le plan final « Promotions : une seule appliquée, avec remplacement temporaire »
-a été explicitement demandé en implémentation par l’équipe. Il remplace la
-première proposition de cumul. Les décisions détaillées sont conservées dans
-l’[ADR-0018](docs/adr/0018-PROMOTIONS_CONFIGURABLES.md); les anciens ADR ne sont pas réécrits.
+#### Autres décisions et mise en œuvre
 
-| Proposition non retenue | Décision de l’équipe | Conséquence dans le code |
-| --- | --- | --- |
-| Addition des bonus des promotions simultanées, initialement envisagée | Une seule promotion doit être appliquée; une récurrente peut céder temporairement sa place | Conservation de la référence unique sur chaque transaction et ajout des choix locaux. |
-| Calculer le suivi uniquement depuis les transactions | Conserver des compteurs de suivi par promotion | Ajout des bonus nets au compteur existant, avec conservation des instantanés de fusion. |
-| Recalculer l’équivalent historique au seuil actuel | Utiliser le seuil lors de l’achat | Le seuil est enregistré sur la transaction et repris dans le rapport. |
+Nous avons demandé à l’agent de mettre en œuvre le plan de remplacement
+temporaire des promotions selon les règles convenues.
 
-#### Implémentation et preuve à relire
+- Le propriétaire peut viser tout le réseau, y compris les futures succursales.
+  Une récurrence hebdomadaire peut être programmée sans date de fin.
+- Le gérant peut faire un choix local pour toute la période. Si la promotion
+  limitée remplace la récurrente, cette dernière reprend automatiquement aux
+  jours prévus à la fin ou à l’arrêt de la promotion limitée.
+- On ne peut pas antidater une promotion. Après sa première utilisation,
+  on peut seulement la renommer, la prolonger ou l’arrêter.
+- Les cartes prépayées et les anciennes promotions conservent leurs règles
+  et leurs soldes. L’annulation d’un achat ne crée aucune dette si le client
+  a déjà consommé la récompense.
 
-- Base Git de l’application : `f054d7933599c02d5bb238f110c8cda0f2de1f8c`.
-- Ajout du régime à étampes, des récurrences, de la portée réseau et des choix
-  locaux. Les créations de l’administration utilisent le nouveau régime;
-  les anciennes promotions gardent leurs seuils et soldes.
-- Calcul commun des récompenses, bonus et seuil enregistrés sur les achats,
-  compensation des annulations et suivi réversible des fusions.
-- Administration locale pour le gérant, exception de remplacement réseau,
-  affichage à la caisse et rapport HTML/Excel par promotion.
-- Nouvelle migration `0021_promotions_etampes`; aucune migration ancienne modifiée.
-- Le diff de l’application avant revue humaine est conservé dans
-  [docs/revues/devoir5-promotions-initial.diff](docs/revues/devoir5-promotions-initial.diff).
-  Les SHA du commit initial et des corrections humaines seront ajoutés après
-  leur création. Aucun commit n’est créé par l’agent.
+L’agent a adapté l’administration, l’affichage à la caisse et les rapports
+HTML et Excel. Chaque achat admissible conserve la promotion appliquée, les
+bonus et le seuil. La migration `0021_promotions_etampes` ajoute les données
+nécessaires sans modifier les migrations précédentes.
 
-#### Vérification technique par l’agent
+#### Vérifications et corrections de l’agent
 
-Cette vérification **ne constitue pas la revue humaine du cours**.
-
-| Constat de l’agent | Correction effectuée et vérification |
+| Problème relevé pendant les tests | Correction et vérification |
 | --- | --- |
-| La récurrente retenue pour toute la période laissait encore la limitée s’appliquer les autres jours | La limitée reste inactive toute la période; test dédié ajouté. |
-| Les formulaires de l’administration affichaient un champ historique absent du nouveau formulaire | Liste des champs adaptée au régime; tests de création et consultation de l’administration. |
-| Deux tests de migration comparaient toutes les colonnes et ignoraient les nouvelles données de trace | Vérification explicite des valeurs historiques `etampes_bonus=0` et `seuil_fidelite_applique=None`, sans retirer les assertions existantes. |
-| Un choix devenu utilisé entre validation et sauvegarde pouvait provoquer une erreur serveur | Refus de l’écriture, annulation de la transaction et message dans l’administration; test du conflit ajouté. |
-| Une récurrence soumise sans jour pouvait échouer pendant la recherche de conflits | Erreur de validation explicite et test de soumission incomplète. |
+| Le gérant avait retenu la promotion récurrente, mais la promotion limitée s’appliquait encore les autres jours. | La promotion limitée reste désormais inactive pendant toute la période. Un test couvre les jours sans récurrence. |
+| L’administration affichait un champ réservé aux anciennes promotions. | L’agent a adapté les champs au régime choisi et testé la création et la consultation des promotions. |
+| Deux tests de migration ne tenaient pas compte des nouveaux champs. | L’agent a vérifié les valeurs historiques `etampes_bonus=0` et `seuil_fidelite_applique=None` en conservant les assertions existantes. |
+| Un achat pouvait figer le choix du gérant entre la validation du formulaire et son enregistrement. | L’administration refuse alors la modification et affiche un message au gérant. Un test reproduit ce conflit. |
+| Une récurrence sans jour précis pouvait provoquer une erreur lors de la recherche de conflits. | Le formulaire signale le jour manquant. Un test couvre cette saisie incomplète. |
 
-Les tests applicatifs utilisent un projet Compose isolé, avec ses propres volumes :
+L’agent a lancé la suite applicative dans un projet Docker Compose isolé,
+avec ses propres volumes.
 
 ```bash
 docker compose --env-file .env.example -f docker/compose.yaml -p cafe-d5-tests --profile test run --build --rm tests
 ```
 
-Les tests locaux ciblés et la vérification de cohérence des migrations ont été
-lancés avec `PYTHON_DOTENV_DISABLED=1`, un `SECRET_KEY` fictif et une base SQLite
-dans `/tmp`, afin de ne pas charger `.env`. Aucun `.env` privé n’a été ouvert.
-Résultats définitifs : **366 tests Django sur PostgreSQL réussis, 11 tests
-JavaScript réussis et 20 tests des protections réussis**. `manage.py check` ne
-signale aucun problème; `makemigrations --check --dry-run` ne détecte aucun
-changement manquant. Le diff conservé est sans lignes de contexte et sa cohérence
-avec l’application a été vérifiée en lecture seule avec :
+Le 17 décembre, **366 tests Django** sur PostgreSQL, **11 tests JavaScript**
+et **20 tests de protection** ont réussi. Pour les contrôles locaux ciblés,
+l’agent a utilisé SQLite dans `/tmp`, une valeur fictive pour `SECRET_KEY`
+et `PYTHON_DOTENV_DISABLED=1`.
+La commande `manage.py check` n’a signalé aucun problème et
+`makemigrations --check --dry-run` n’a détecté aucune migration manquante.
+L’agent n’a appliqué aucune migration à la base de production.
+
+#### Références Git des promotions
+
+| Étape | Commit |
+| --- | --- |
+| `BASE` — avant les modifications | `f054d7933599c02d5bb238f110c8cda0f2de1f8c` |
+| `INITIAL` et `FINAL` — version relue, sans correction demandée | `afa90a810a80ca958a1119bcd2f9a66c86cff15b` |
+
+Le 19 décembre, l’agent a comparé les 16 fichiers du
+[diff initial](docs/revues/devoir5-promotions-initial.diff) au résultat de
+`git diff -U0 f054d79 afa90a8 -- src/CafeDolbeau`. Les modifications
+correspondent fichier par fichier. La vérification inverse a aussi réussi
+sur la version `d66a800`, avant la correction de la consommation des crédits.
 
 ```bash
 git apply --reverse --check --unidiff-zero docs/revues/devoir5-promotions-initial.diff
 ```
 
-Aucun déploiement ni migration sur une base réelle n’est effectué.
+### Déploiement et incidents
 
-#### Revue humaine et réflexion personnelle
+**18 décembre 2026.** Nous avons demandé à l’agent de préparer le déploiement
+dans le dépôt en préservant les données du devoir 4 (D4). Nous avons gardé
+la responsabilité d’approuver les plans et de déclencher leur application
+dans AWS.
 
-À compléter par l’équipe : relecteur, date, critères examinés, emplacements dans
-le diff, constats, corrections demandées et vérification des corrections. Ne pas
-présenter les constats de l’agent ci-dessus comme une lecture humaine.
+#### Architecture et installation
 
-- Quelle décision avons-nous refusé de laisser à l’agent, et pourquoi ?
-  **Réponse personnelle à rédiger par l’équipe.**
-- Quelle décision lui avons-nous laissée, et le regrettons-nous ?
-  **Réponse personnelle à rédiger par l’équipe.**
+Nous avons retenu Cloudflare comme proxy devant un répartiteur de charge
+AWS (ALB), deux serveurs EC2 et une base PostgreSQL privée sur RDS. Nous
+avons choisi de conserver le serveur, le disque et le réseau du D4, de
+filtrer les accès aux deux serveurs et de prévoir une période de maintenance
+pour suspendre les écritures pendant le transfert. L’[ADR-0021](docs/adr/0021-DEPLOIEMENT_D5.md)
+consigne ces décisions.
 
-### Un ADR par demande — 17 décembre 2026
+L’agent a préparé le transfert vers une base vide, la conservation de la
+sauvegarde et la comparaison des données. Un verrou PostgreSQL empêche les
+deux serveurs de lancer les migrations en même temps. Les mises à jour se
+font ensuite un serveur à la fois. La maintenance reste active jusqu’à la
+confirmation du routage Cloudflare et de la réouverture.
 
-L’équipe demande un ADR distinct par demande. L’agent ajoute la règle dans
-`AGENTS.md` et documente séparément :
+Nous avons aussi demandé une installation sans D4. L’agent a ajouté les phases
+`fresh_prepare` et `fresh`, décrites dans l’[ADR-0022](docs/adr/0022-INSTALLATION_D5_NEUVE.md).
+Les [tests de ce parcours](docs/validation-D5.md#L221-L235) couvrent notamment
+le refus d’une base non vide ou inaccessible et l’ordre des migrations.
 
-- [§2.1 — ADR-0018 : promotions configurables](docs/adr/0018-PROMOTIONS_CONFIGURABLES.md);
-- [§2.2 — ADR-0019 : fidélité et annulations](docs/adr/0019-FIDELITE_PROMOTIONS.md);
-- [§2.3 — ADR-0020 : coût des promotions](docs/adr/0020-COUT_PROMOTIONS.md);
+#### Du premier plan à la confirmation
 
-Les références de cette entrée ont été corrigées le 19 décembre 2026 pour
-correspondre aux fichiers présents : ADR-0018 à ADR-0020. Aucun ADR de périmètre
-n’est présent; les ADR versionnés sont conservés intégralement. Les liens de
-consultation du README et de la conception pointent vers les ADR par demande.
-Le code applicatif et le diff conservé pour la revue humaine ne sont pas modifiés.
-La vérification porte sur les liens locaux, la conservation des ADR existants
-et le diff documentaire; aucune nouvelle exécution des tests applicatifs n’est
-nécessaire pour ce changement uniquement documentaire. La revue humaine reste
-à effectuer.
+Nous voulions conserver une seule commande de déploiement et réutiliser la
+configuration GitHub du dépôt. L’agent a adapté le [lanceur](infra/scripts/deployer.py)
+pour conserver la version du code et l’identifiant de chaque exécution.
+Si GitHub ne confirme pas le lancement, le script s’arrête pour éviter
+une seconde demande. Pendant ses vérifications, l’agent a corrigé cinq tests qui
+tentaient d’accéder à la configuration privée du dépôt. Les permissions
+ont bloqué cet accès. Les tests utilisent maintenant un répertoire temporaire.
 
-### Rédaction de la rétrospection V3 — 17 décembre 2026
+Nous avons refusé de recopier les variables et les secrets GitHub. Une
+première solution utilisait un second environnement, `production-apply`,
+pour la revue. Le lancement s’est arrêté lors de la vérification de cet
+environnement. Nous avons choisi de conserver uniquement `production` et de
+relire le plan dans le terminal. L’[ADR-0023](docs/adr/0023-ENVIRONNEMENT_PRODUCTION.md) décrit les
+deux exécutions distinctes, l’une pour calculer le plan et l’autre pour
+appliquer le plan approuvé.
 
-- **Demande humaine :** rédiger la rétrospection en expliquant que le code
-  prenait déjà en compte une grande partie des besoins.
-- **Plan et rédaction par l'agent :** reprendre le format des rétrospectives
-  précédentes dans [docs/retrospection-V4.md](docs/retrospection-V4.md), comparer
-  les mécanismes de la V3 aux ajouts du Devoir 5 et ajouter un lien au README.
-  Le texte distingue les bases réutilisées des changements de règles nécessaires.
-- **Sources :** rétrospectives V1/V2, conception, ADR-0011 et ADR-0018 à 0020,
-  ainsi que le journal existant. Aucun résultat de test applicatif ni aucune
-  revue humaine supplémentaire ne sont attribués à cette rédaction.
-- **Revue humaine :** texte proposé à relire par l'équipe, notamment le bilan
-  rédigé à la première personne et la décision qu'elle changerait avec le recul.
-- **Validation documentaire :** liens des rétrospectives vérifiés par script
-  Python (4 liens, aucun manquant); `git diff --check` et
-  `git diff --cached --check` sans erreur. Les 20 tests de protection
-  (`python3 -m unittest discover -s scripts/tests -p test_protections.py -v`)
-  et `python3 scripts/verifier_fichiers_proteges.py` réussissent. La suite
-  applicative n'est pas relancée pour cette modification documentaire.
+À notre demande, appuyer sur Entrée après la lecture du plan suffit pour
+en autoriser l’application. La saisie de `APPLIQUER` reste facultative.
+La réponse `non` arrête le parcours et conserve la progression. Le lanceur
+repose la question en cas de réponse inconnue. Si la saisie est interrompue
+ou si le flux d’entrée se ferme, le lanceur s’arrête sans donner son accord.
+Voir l’[ADR-0025](docs/adr/0025-CONFIRMATIONS_DEPLOIEMENT.md).
 
-### Gabarit à copier pour le prochain changement
+#### Incidents observés et corrections
 
-**Statut : à compléter lors du prochain changement réel.**
+1. **Premier plan distant.** L’[exécution `50398458736`](docs/validation-D5.md#L161-L178)
+   a réussi les 371 tests Django, les 11 tests JavaScript et les 9 tests
+   Terraform avant d’échouer à l’étape `rds describe-db-engine-versions`.
+   Le message initial masquait le code d’erreur. L’agent a corrigé le
+   diagnostic sans exposer le contenu complet de la réponse AWS.
+2. **Permissions du D4.** La liste transmise à l’agent montrait que le rôle
+   GitHub utilisait encore la politique du D4. L’agent a ajouté le mode `--plan-existing`
+   au [script de préparation IAM](infra/scripts/bootstrap.py). Il vérifie le
+   compte, sauvegarde l’état existant et refuse tout remplacement du rôle
+   ou changement de la relation de confiance. Les [quatre tests ciblés](docs/validation-D5.md#L142-L158)
+   ont réussi.
+3. **Préparation partielle.** Après notre approbation, l’[exécution `50403555572`](docs/validation-D5.md#L106-L135)
+   (tâche `155511974634`) a créé la seconde instance EC2 et le certificat ACM.
+   La création de l’ALB a échoué faute de permission `ec2:ValidateSecurityGroupQuotasForInterface`.
+   L’agent a ajouté cette permission et une option pour recalculer le plan
+   à partir des ressources déjà créées.
+4. **Sauvegardes RDS.** AWS a refusé les sept jours de rétention lors de la
+   préparation, puis de nouveau lors de l’[exécution `50405860549`](docs/validation-D5.md#L79-L104).
+   L’exigence B8 demande des sauvegardes automatiques et un essai de
+   restauration. La durée de sept jours venait de notre plan initial.
+   Nous avons retenu un jour de rétention dans l’[ADR-0024](docs/adr/0024-RETENTION_RDS_D5.md).
+   L’agent a adapté Terraform, la vérification du plan et le guide de restauration.
+5. **Test de bascule.** Après la mise en place de HTTPS (`50410911029`), le
+   [plan `50411058554`](docs/validation-D5.md#L28-L48) a échoué avant le
+   transfert (tâche `155537316929`). Un test du D4 héritait de la phase
+   `cutover`. L’agent a isolé les scénarios des deux devoirs en conservant
+   les assertions existantes.
+6. **Réouverture du site.** Le [plan `50414203321`](docs/validation-D5.md#L3-L26)
+   (tâche `155547952848`) a réussi les dix tests Terraform. Le contrôle de `/healthz`
+   a reçu une réponse HTTP 403. L’événement Cloudflare que nous avons transmis
+   (Ray ID `a6c21df5b9e6dd26`) a permis d’identifier le blocage par Browser
+   Integrity Check. L’agent a remplacé l’identifiant HTTP `Python-urllib/3.12`
+   par `CafeDolbeau-Deployment/1.0` sans modifier les règles Cloudflare.
 
-| Étape | Informations à consigner |
+#### Résultats et limites
+
+Le 18 décembre, **143 des 145 tests d’infrastructure** ont réussi lors de la
+dernière vérification locale. Les deux tests d’intégration Docker ont été
+ignorés. Les **20 tests de protection** ont réussi. Le [rapport de validation](docs/validation-D5.md)
+détaille les résultats intermédiaires et les limites des essais locaux,
+notamment les échecs de connexion à AWS et de démarrage du fournisseur
+Terraform. Les tests HTTP utilisaient des réponses simulées.
+
+Le [guide de déploiement](docs/deploiement-D5.md) décrit les opérations à
+effectuer dans AWS. Au moment de notre revue, nous n’avions pas de nouvelle
+preuve à joindre pour la validation des permissions IAM, la bascule complète,
+la restauration RDS, la continuité du service en cas de panne ou le succès
+du contrôle public après la correction HTTP.
+
+### Revue humaine du diff des promotions
+
+**Relecteurs — Anthony et Elliot, le 19 décembre 2026.**
+
+Nous avons relu trois extraits du [diff initial](docs/revues/devoir5-promotions-initial.diff).
+L’agent nous a présenté un résumé des tests associés à chaque extrait.
+Il a rédigé les comptes rendus et notre réflexion personnelle à partir de nos réponses.
+
+- **Choix de la promotion.** Dans [`promotions.py`, lignes 476 à 478 du diff](docs/revues/devoir5-promotions-initial.diff#L476-L478),
+  c’est le `else None` qui fait la différence. Par exemple, si le gérant
+  retient la promotion du mardi pour toute la période, la promotion limitée
+  ne s’applique pas le mercredi. C’est le cas que couvre le
+  [test du jour sans récurrence](docs/revues/devoir5-promotions-initial.diff#L974-L977).
+- **Droits du gérant et du barista.** Dans [`promotions.py`, lignes 501 à 503](docs/revues/devoir5-promotions-initial.diff#L501-L503),
+  le serveur vérifie que le compte est actif, que l’employé a la permission
+  de gérant et qu’il a accès à la succursale.
+  Les [deux cas de refus](docs/revues/devoir5-promotions-initial.diff#L1097-L1100)
+  nous paraissent pertinents. Un gérant ne peut pas choisir la promotion
+  d’un café où il n’est pas affecté. Un barista ne peut pas faire ce choix
+  même dans son propre café.
+- **Coût des promotions.** Dans [`rapports.py`, lignes 603 à 605](docs/revues/devoir5-promotions-initial.diff#L603-L605),
+  le calcul reprend le seuil enregistré sur la transaction. Le
+  [test du rapport et de l’export Excel](docs/revues/devoir5-promotions-initial.diff#L1066-L1076)
+  donne un exemple facile à vérifier. Avec cinq bonus au seuil de dix, on
+  s’attend à retrouver 0,5 café dans les deux formats, même si le
+  seuil passe ensuite à vingt.
+
+Les trois comportements nous conviennent et les scénarios de test sont
+clairs. Nous n’avons demandé aucune correction sur ces extraits.
+
+### Autres revues techniques
+
+**Relecteurs — Anthony et Elliot, le 19 décembre 2026.**
+
+Nous avons examiné les extraits de code et de documentation présentés par
+l’agent. Les numéros de ligne ci-dessous correspondent à la version `d66a800`.
+
+#### Protections et documentation
+
+- **Hook Git (`f054d79` → `afa90a8`).** Le
+  [vérificateur](scripts/verifier_fichiers_proteges.py#L27-L39) distingue les
+  nouveaux fichiers des migrations et ADR déjà présents dans la référence.
+  Il refuse aussi les fichiers d’environnement privés. Ce contrôle nous
+  convient. Par contre, la présence du script dans le dépôt ne garantit pas
+  qu’il s’exécute sur chaque poste.
+- **Historique des ADR.** Le hook avait bloqué une modification des libellés
+  des ADR-0022 et ADR-0023. L’agent avait proposé de retirer ces changements
+  de l’index. Ils figurent pourtant dans le commit `bdb2a46`. Le commit
+  `d66a800` a aussi modifié les libellés des ADR-0024 et ADR-0025. Les décisions
+  restent les mêmes, mais notre règle interdit toute modification d’un ADR
+  déjà versionné. Nous ignorons pourquoi ces changements ont été acceptés.
+- **Vérification locale de l’agent.** Le 19 décembre, le fichier
+  `.githooks/pre-commit` était absent et sa suppression déjà indexée.
+  La commande `git config --local --get core.hooksPath` n’a renvoyé aucune
+  valeur dans ce clone. Nous avons d’abord demandé de laisser l’index intact,
+  puis [autorisé la restauration de ce seul fichier](#vérification-avant-la-remise).
+- **Un ADR par demande (`d122e81` → `d66a800`).** Les renvois du
+  [README](README.md#promotions-du-devoir-5) et de la [conception](docs/conception.md#programme-de-fidélité)
+  nous conviennent. On retrouve la configuration dans l’ADR-0018, la fidélité
+  dans l’ADR-0019 et le coût dans l’ADR-0020. Au moment de cette revue,
+  aucun ADR ne correspondait au point 2.4. Les exclusions imposées par le
+  cours sont maintenant regroupées dans l’[ADR-0033](docs/adr/0033-PERIMETRE_PROMOTIONS.md).
+- **Rétrospective du D4 (`afa90a8` → `346ed76`).** Nous avons demandé à l’agent
+  de reprendre le format des rétrospectives précédentes et d’expliquer ce
+  que nous avions pu réutiliser de la V3. Nous avons retenu cette
+  [leçon sur les promotions](docs/retrospection-V4.md#ce-quon-ferait-autrement).
+  En séparant plus tôt l’attribution des étampes du suivi des bonus, nous
+  aurions facilité l’intégration des promotions à la fidélité commune.
+
+#### Déploiement et données
+
+Le diff entre `346ed76` et `96291b6` présente la première version du
+déploiement. Notre revue tient compte des corrections du 18 décembre.
+
+- **Deux EC2 derrière l’ALB.** Si un des serveurs ne répond plus, on ne
+  veut pas retirer le seul qui sert encore les clients. En mode `rolling`,
+  le [script de déploiement](infra/scripts/deploy-d5.py#L102-L111) vérifie
+  que l’autre serveur répond avant de retirer celui qu’on veut mettre à jour.
+- **Transfert D4.** On pourrait retrouver le bon nombre de clients avec de
+  mauvais soldes. C’est pour cette raison que la comparaison des
+  [comptages et des soldes après restauration](infra/scripts/cutover-d5.sh#L49-L52)
+  nous convient. Le script [compare aussi les soldes après les migrations](infra/scripts/deploy-d5.sh#L33-L39).
+- **Installation neuve.** Dans le [parcours `fresh`](infra/scripts/deploy-d5.py#L95-L101),
+  le contrôle de la base vide précède les migrations. Nous gardons les deux
+  parcours séparés. Réussir une installation neuve ne démontre pas qu’on a
+  transféré les données du D4 sans perte.
+
+#### Configuration GitHub et lanceur
+
+Nous avons retenu la solution intégrée dans `96291b6`. Le
+[calcul du plan](.github/workflows/deploy.yml#L55-L59) et son
+[application](.github/workflows/deploy.yml#L154-L159) utilisent tous deux
+`production`. On évite ainsi de recopier les variables et les secrets.
+Le [diagnostic de l’ancien environnement](docs/validation-D5.md#L207-L219)
+n’avait pas permis de confirmer si `production-apply` existait. Nous avons
+relu la [version qui remplace ce contrôle](docs/validation-D5.md#L180-L185).
+
+Le [lanceur](infra/scripts/deployer.py#L132-L144) affiche le plan et attend
+notre accord avant de [lancer son application](infra/scripts/deployer.py#L232-L235).
+Nous gardons la [confirmation par Entrée](infra/scripts/deployer.py#L29-L37)
+ajoutée dans `4d8e372`. La personne qui confirme doit avoir lu le plan.
+Le contrôle de [l’empreinte du plan et de sa configuration](infra/scripts/check-review-gate.py#L41-L54)
+permet de détecter un changement après la revue. Il ne garantit pas
+qu’une deuxième personne a lu le plan.
+
+#### Permissions et reprise
+
+**Diagnostic AWS et mise à jour IAM (`96291b6` → `e021d08`).** Le
+[message d’erreur](infra/scripts/preflight-d5.py#L39-L50) distingue un
+problème de permission d’une session expirée sans afficher la réponse complète.
+Pour la création de l’ALB, la [permission EC2 ajoutée](infra/bootstrap/main.tf#L108-L115)
+reste limitée à la région configurée. Le [contrôle du plan IAM](infra/scripts/bootstrap.py#L23-L34)
+empêche de modifier la liste des entités autorisées à utiliser le rôle.
+Ces limites nous conviennent.
+
+**Reprise après un échec.** Nous voulons éviter d’appliquer deux fois
+le même plan. La reprise dépend donc de l’étape qui a échoué.
+
+| Situation examinée | Comportement retenu |
 | --- | --- |
-| Identification | Date, membres de l’équipe, outil et modèle réellement utilisés, titre du changement. |
-| Besoins | Demande initiale, sources consultées, comportement attendu et critères d’acceptation. |
-| Zones grises | Questions exactes ou résumé fidèle, options proposées et réponses de l’équipe. |
-| Décisions | Propositions acceptées, modifiées ou refusées, auteur de la décision et justification. |
-| Plan | Plan retenu avant l’implémentation et modifications du plan décidées ensuite. |
-| Implémentation | Résumé, référence de base et commit initial produit par l’agent. |
-| Validation | Commandes réellement exécutées, résultats, limites et scénarios non vérifiés. |
-| Revue humaine | Nom du relecteur, date, références exactes du diff, constats et corrections demandées. |
-| Corrections | Commits de correction, vérifications exécutées et résultat de la nouvelle revue. |
+| La préparation a échoué après la création de certaines ressources (`e021d08`). | [`--replan-prepare`](infra/scripts/deployer.py#L147-L178) archive le suivi précédent et demande un nouveau plan à partir de l’état actuel. Il faut le relire avant de l’appliquer. |
+| Le calcul du plan a échoué (`4d8e372`). | [`--retry-plan`](infra/scripts/deployer.py#L181-L199) vérifie que ni l’approbation ni l’application n’ont eu lieu. En cas de doute, la reprise est refusée. |
 
-Pour retrouver la preuve, conserver les SHA de `BASE`, `INITIAL` et `FINAL` dans
-l’entrée. `INITIAL` désigne l’implémentation avant les corrections issues de la
-revue. Lire `git diff BASE INITIAL` pour le travail initial, puis
-`git diff INITIAL FINAL` pour les corrections, en remplaçant ces noms par les SHA
-consignés. Ne pas fusionner ou écraser ces références avant d’avoir conservé les
-diffs nécessaires à l’évaluation. Si aucune correction n’est nécessaire,
-l’indiquer et utiliser la même référence pour `INITIAL` et `FINAL`.
+Dans `4d8e372`, le test D4 utilise [`prepare` par défaut](infra/app/tests/infrastructure.tftest.hcl#L24-L26).
+Un [test distinct de la bascule](infra/app/tests/infrastructure.tftest.hcl#L112-L125)
+vérifie que les deux instances sont de type `t3.micro` et que les accès
+directs du D4 ont été retirés du plan. On garde ainsi les exigences du D4
+sans les imposer à la bascule du devoir 5.
 
-#### Revue humaine du diff
+#### Sauvegardes et contrôle public
 
-La grille provisoire porte sur les règles métier, les permissions, l’intégrité
-des données, la lisibilité et la pertinence des tests. Pour chaque critère,
-consigner les fichiers ou passages examinés et les scénarios vérifiés; justifier
-les critères non applicables. Adapter cette grille si le barème du cours est
-fourni.
+- **Rétention RDS (`bdb2a46` → `29afddb`).** Nous acceptons la
+  [rétention d’un jour](infra/app/d5.tf#L177-L184) et le
+  [refus d’une durée nulle ou inconnue](infra/scripts/check-plan.py#L15-L25).
+  La fenêtre est courte. Il faut [tester la restauration](docs/deploiement-D5.md#L533-L545)
+  dès que l’instant choisi est disponible, avant l’expiration de ce délai.
+- **Contrôle HTTP (`4d8e372` → `d122e81`).** Le
+  [contrôle préalable](infra/scripts/preflight-d5.py#L12-L31) identifie le
+  client de déploiement. Un refus 403 bloque toujours la réouverture. Même
+  une réponse 200 sans indication de version est refusée. Nous gardons ce
+  contrôle et la [vérification finale de la version attendue](infra/scripts/verify-d5.py#L17-L27).
 
-| Emplacement dans le diff | Constat et impact | Correction demandée par l’équipe | Commit de correction | Vérification finale |
-| --- | --- | --- | --- | --- |
-| À compléter | À compléter après lecture humaine | À compléter | À compléter | À compléter |
+**Conclusion de la revue.** Nous n’avons demandé aucune correction du code
+après la lecture de ces extraits. La version initiale et la version finale
+de cette revue sont donc identiques (`d66a800`). Notre avis sur le code
+ne vaut pas approbation d’un plan Terraform.
 
-Un test réussi ou une revue automatisée ne prouve pas une lecture humaine du
-diff. Ne pas inventer de défaut : si aucun défaut n’est trouvé, noter les critères
-examinés et ce résultat. Si des défauts sont trouvés, documenter ce que l’équipe a
-fait corriger et sa vérification après correction.
+### Vérification avant la remise
 
-#### Propositions de l’agent non acceptées
+**19 décembre 2026.** Nous avons demandé à Codex de comparer le dépôt aux
+consignes du devoir et de vérifier localement ce qui pouvait l’être, sans
+intervenir sur AWS. Deux questions sont ressorties des premiers contrôles.
 
-À remplir à partir des échanges réels du changement; les choix de format du
-journal ne remplacent pas une décision sur le travail produit.
+- **Une consommation sur la carte compte-t-elle comme une utilisation de
+  la promotion ?** Le code associait la promotion à la consommation, même
+  quand le client n’achetait rien. Cette trace pouvait bloquer une modification
+  de la promotion. Nous avons demandé de réserver la trace au seul achat direct
+  et à la récompense qu’il déclenche, même si le client utilise aussi des
+  crédits. Nous gardons le fonctionnement des anciennes promotions.
+- **Comment vérifier le montage des certificats du D4 ?** Avec Compose
+  2.40.3, le résultat JSON peut omettre l’option `create_host_path` quand
+  elle vaut `false`. Nous avons demandé de vérifier la valeur explicite dans
+  le fichier et de refuser toute valeur vraie dans la configuration produite.
 
-| Proposition de l’agent | Décision de l’équipe et justification | Solution finalement retenue | Référence de l’échange ou du diff |
-| --- | --- | --- | --- |
-| À compléter lors d’un refus réel | À compléter | À compléter | À compléter |
+Nous avons aussi autorisé le rétablissement du seul fichier
+`.githooks/pre-commit` depuis `HEAD` dans l’index et le répertoire de
+travail. Pour la documentation, nous avons confirmé l’adresse publique et
+demandé de détailler séparément les décisions de l’ADR-0021 sur les migrations,
+la configuration et l’ordre des mises à jour. Notre bilan du D4 a été
+reconstitué après coup. Sa principale limite était de supposer qu’il n’y
+aurait qu’un seul serveur.
 
-#### Réflexion personnelle de l’équipe
+Le plan de l’agent était de reproduire les deux problèmes, de corriger les
+cas relevés, de comparer la documentation aux scripts et de relancer les
+vérifications locales.
 
-- **Quelle décision avons-nous refusé de laisser à l’agent, et pourquoi ?**
-  À rédiger par l’équipe à partir d’une décision réelle.
-- **Quelle décision lui avons-nous laissée, et le regrettons-nous ?**
-  À rédiger par l’équipe : décision, résultat observé et bilan. L’agent peut aider
-  à reformuler notre réponse sans en inventer le contenu.
+**Corrections et vérifications de l’agent.** Les deux tests de consommation
+échouaient avant la correction. Le [service de caisse](src/CafeDolbeau/services.py)
+ne crée désormais le compteur de bonus qu’en cas d’achat direct. Dans le
+[test de consommation mixte](src/CafeDolbeau/test/test_promotions_etampes.py),
+la carte couvre onze cafés sur douze. Le douzième rapporte trois étampes,
+dont deux bonus. L’annulation rend les crédits et retire les bonus. Le
+[test de démonstration](src/CafeDolbeau/test/test_donnees_v3.py) vérifie
+que les deux offres du README peuvent être créées avec les comptes locaux.
+
+L’agent a aussi corrigé le [test du montage TLS](infra/tests/test_pipeline.py)
+et adapté le fichier d’exemple au démarrage HTTP local. Les cookies de
+production restent sécurisés. La présence du hook Git et son fonctionnement
+dans un dépôt temporaire ont été vérifiés. Dans ce clone, `core.hooksPath`
+reste sans valeur. La [procédure d’activation](docs/hooks.md) est distincte.
+
+**Revue du diff par Anthony et Elliot, le 19 décembre 2026.** Nous avons
+relu les extraits de `services.py` et de `test_pipeline.py`. La distinction
+entre les crédits utilisés et les cafés achetés directement nous convient.
+Le contrôle du montage TLS vérifie bien le fichier livré et le résultat de
+Compose. Nous n’avons demandé aucune autre correction sur ces deux extraits.
+
+L’agent a aussi relevé une faute dans le message de la caisse que le test
+exigeait mot pour mot. Nous lui avons demandé d’afficher « Félicitations !
+Un café gratuit est accordé. » et de conserver une vérification exacte du
+texte, sans changer le calcul des récompenses.
+
+L’agent a corrigé [le message de la caisse](src/CafeDolbeau/views/views.py)
+et [les assertions sur le HTML et la réponse JSON](src/CafeDolbeau/test/tests.py).
+Après cette correction, les 374 tests Django sur PostgreSQL et les 11 tests
+JavaScript ont réussi.
+
+À notre demande, l’agent a harmonisé les en-têtes des ADR-0026 à 0033
+avant leur premier commit. Les décisions et les ADR déjà versionnés sont
+restés inchangés.
+
+Nous lui avons aussi demandé de réunir dans une seule [rétrospective du D4](docs/retrospection-V4.md)
+le bilan du déploiement et les leçons tirées des promotions de la V3.
+
+Les [résultats locaux](docs/deploiement.md#vérification) portent sur le
+répertoire de travail. Aucun résultat AWS supplémentaire n’a été fourni
+pendant cette vérification.
+
+### Réflexion personnelle
+
+**Quelle décision avons-nous refusé de laisser à l’agent, et pourquoi ?**
+
+Dans la V3, on empêchait deux promotions de se chevaucher dans un même café.
+Pour le Devoir 5, on devait permettre au gérant de choisir laquelle garder
+quand une promotion limitée tombait en même temps qu’une récurrente.
+L’agent avait d’abord proposé d’additionner les bonus. Nous avons refusé
+parce qu’on voulait que le choix du gérant soit respecté à la caisse.
+Si le gérant choisit de donner trois étampes le mardi, le client doit en
+recevoir trois, même si une autre promotion est prévue dans le réseau.
+Le gérant doit pouvoir prendre cette décision pour son café sans changer
+ce que les autres succursales offrent à leurs clients.
+
+**Quelle décision lui avons-nous laissée, et le regrettons-nous ?**
+
+Nous avons laissé l’agent écrire les tests automatisés en même temps que le
+code. On ne le regrette pas. Par exemple, le [test de fusion](docs/revues/devoir5-promotions-initial.diff#L1055-L1064)
+vérifie qu’après l’annulation, le premier client retrouve ses deux bonus et
+le second, ses trois bonus. En vérifiant seulement que le total était de
+cinq, on aurait pu inverser les deux soldes sans s’en rendre compte.
+
+Par contre, on aurait dû vérifier les scénarios plus tôt. Un test qui
+vérifie le nombre d’étampes accordées le mardi peut réussir même si la caisse
+en accorde trop le mercredi. L’agent a justement dû corriger ce cas pendant
+ses vérifications. Si c’était à refaire, on écrirait d’abord ce qu’on s’attend
+à voir à la caisse chacun de ces deux jours, puis on laisserait l’agent
+automatiser les deux scénarios.

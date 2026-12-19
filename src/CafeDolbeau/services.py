@@ -250,7 +250,7 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
         promotion = promotion_courante(succursale_id, verrouiller=True)
         historique = promotion is not None and promotion.regime == promotion.Regime.HISTORIQUE
         compteur_promo = None
-        if promotion and type_transaction != TransactionCafe.Type.PREPAYE:
+        if historique and type_transaction != TransactionCafe.Type.PREPAYE:
             compteur_promo, _ = CompteurPromotion.objects.get_or_create(client=client_actuel, promotion=promotion)
         operation = uuid4()
         seuil_applique = ParametresCafe.charger().seuil_gratuite_actif
@@ -261,7 +261,7 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
             lignes = [(TransactionCafe.Type.PREPAYE, quantite * 10, (0, quantite * 10, quantite), 0, 0, 0)]
         else:
             utilise = type_transaction == TransactionCafe.Type.UTILISE
-            promo_utilises = min(compteur_promo.cafes_gratuits, quantite) if utilise and compteur_promo and historique else 0
+            promo_utilises = min(compteur_promo.cafes_gratuits, quantite) if utilise and historique else 0
             gratuits_utilises = min(client_actuel.nombre_cafes_gratuits, quantite - promo_utilises) if utilise else 0
             prepayes_utilises = min(client_actuel.nombre_cafes_prepayes, quantite - promo_utilises - gratuits_utilises) if utilise else 0
             achetes = quantite - promo_utilises - gratuits_utilises - prepayes_utilises
@@ -270,6 +270,8 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
                 raise ValidationError("L’opération dépasse la limite des étampes.")
             if achetes:
                 figer_choix_promotion(succursale_id)
+                if promotion and not historique:
+                    compteur_promo, _ = CompteurPromotion.objects.get_or_create(client=client_actuel, promotion=promotion)
             if historique:
                 gratuits = (compteur_promo.progression + achetes) // promotion.cafes_pour_gratuite
                 progression = achetes - gratuits * promotion.cafes_pour_gratuite
@@ -286,10 +288,14 @@ def ajouter_cafes(client, quantite, type_transaction=TransactionCafe.Type.ACHAT,
         resultats = []
         for type_cafe, nombre, effets, fidelite, progression, gratuits_promo in lignes:
             if nombre:
+                # Les crédits utilisés ne bénéficient pas de la promotion à étampes.
+                avec_promotion = type_cafe in (TransactionCafe.Type.ACHAT, TransactionCafe.Type.GRATUIT) or (
+                    historique and type_cafe == TransactionCafe.Type.UTILISE
+                )
                 ligne = TransactionCafe(
                     client=client_actuel, employe=auteur, operation_id=operation,
                     succursale_id=succursale_id,
-                    promotion=promotion if type_transaction != TransactionCafe.Type.PREPAYE else None,
+                    promotion=promotion if avec_promotion else None,
                     variation_fidelite=fidelite, variation_progression_promotion=progression,
                     variation_gratuits_promotion=gratuits_promo,
                     etampes_bonus=(nombre * (promotion.etampes_par_achat - 1)
