@@ -2,7 +2,7 @@
 
 - **Statut :** abandon des sept jours confirmé par l'équipe; implémentation à revoir
 - **Date :** 2026-12-18
-- **Demande concernée :** D5 §4, B8; remplace la rétention de l'ADR-0021
+- **Demande concernée :** §5.4.8 remplace la rétention de l'ADR-0021
 
 ## Besoin et décision humaine
 

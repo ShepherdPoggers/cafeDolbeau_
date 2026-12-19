@@ -14,7 +14,7 @@ Application Django pour gérer les clients, les achats de cafés, les cartes pr�
 - [Migration de la V1 à la V2 et comparaison des soldes](docs/migration.md)
 - [Retrospéction V1](docs/retrospection-V1.md)
 - [Retrospéction V2](docs/retrospection-V2.md)
-- [Rétrospection V3 — Devoir 5](docs/retrospection-V3.md)
+- [Rétrospection V4 — Devoir 5](docs/retrospection-V4.md)
 - [Migration](docs/migration.md)
 - [ADR](docs/adr)
 - [Utilisation de l'IA](AI-USAGE.md)
@@ -161,10 +161,10 @@ feuille **Promotions** lorsqu’il existe une activité promotionnelle. Les anci
 promotions et leurs soldes conservent leur régime historique.
 Les décisions sont documentées par demande :
 
-- [§2.1 — Promotions configurables](docs/adr/0019-PROMOTIONS_CONFIGURABLES.md)
-- [§2.2 — Fidélité et annulations](docs/adr/0020-FIDELITE_PROMOTIONS.md)
-- [§2.3 — Coût des promotions](docs/adr/0021-COUT_PROMOTIONS.md)
-- [§2.4 — Hors périmètre](docs/adr/0022-PERIMETRE_PROMOTIONS.md)
+- [§2.1 — Promotions configurables](docs/adr/0018-PROMOTIONS_CONFIGURABLES.md)
+- [§2.2 — Fidélité et annulations](docs/adr/0019-FIDELITE_PROMOTIONS.md)
+- [§2.3 — Coût des promotions](docs/adr/0020-COUT_PROMOTIONS.md)
+- §2.4 — Hors périmètre : aucun ADR correspondant présent dans le dépôt.
 
 ## Consulter les soldes V3
 

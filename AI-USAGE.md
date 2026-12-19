@@ -381,7 +381,7 @@ Les échanges ont fixé les règles suivantes :
 Le plan final « Promotions : une seule appliquée, avec remplacement temporaire »
 a été explicitement demandé en implémentation par l’équipe. Il remplace la
 première proposition de cumul. Les décisions détaillées sont conservées dans
-l’[ADR-0018](docs/adr/0018-PROMOTIONS_ETAMPES.md); les anciens ADR ne sont pas réécrits.
+l’[ADR-0018](docs/adr/0018-PROMOTIONS_CONFIGURABLES.md); les anciens ADR ne sont pas réécrits.
 
 | Proposition non retenue | Décision de l’équipe | Conséquence dans le code |
 | --- | --- | --- |
@@ -454,14 +454,14 @@ présenter les constats de l’agent ci-dessus comme une lecture humaine.
 L’équipe demande un ADR distinct par demande. L’agent ajoute la règle dans
 `AGENTS.md` et documente séparément :
 
-- [§2.1 — ADR-0019 : promotions configurables](docs/adr/0019-PROMOTIONS_CONFIGURABLES.md);
-- [§2.2 — ADR-0020 : fidélité et annulations](docs/adr/0020-FIDELITE_PROMOTIONS.md);
-- [§2.3 — ADR-0021 : coût des promotions](docs/adr/0021-COUT_PROMOTIONS.md);
-- [§2.4 — ADR-0022 : hors périmètre](docs/adr/0022-PERIMETRE_PROMOTIONS.md).
+- [§2.1 — ADR-0018 : promotions configurables](docs/adr/0018-PROMOTIONS_CONFIGURABLES.md);
+- [§2.2 — ADR-0019 : fidélité et annulations](docs/adr/0019-FIDELITE_PROMOTIONS.md);
+- [§2.3 — ADR-0020 : coût des promotions](docs/adr/0020-COUT_PROMOTIONS.md);
 
-L’ADR-0018 déjà indexé est conservé intégralement comme synthèse initiale. Chaque
-nouvel ADR indique qu’il le remplace pour sa demande. Les liens de consultation
-du README et de la conception pointent désormais vers les ADR par demande.
+Les références de cette entrée ont été corrigées le 19 décembre 2026 pour
+correspondre aux fichiers présents : ADR-0018 à ADR-0020. Aucun ADR de périmètre
+n’est présent; les ADR versionnés sont conservés intégralement. Les liens de
+consultation du README et de la conception pointent vers les ADR par demande.
 Le code applicatif et le diff conservé pour la revue humaine ne sont pas modifiés.
 La vérification porte sur les liens locaux, la conservation des ADR existants
 et le diff documentaire; aucune nouvelle exécution des tests applicatifs n’est
@@ -473,7 +473,7 @@ nécessaire pour ce changement uniquement documentaire. La revue humaine reste
 - **Demande humaine :** rédiger la rétrospection en expliquant que le code
   prenait déjà en compte une grande partie des besoins.
 - **Plan et rédaction par l'agent :** reprendre le format des rétrospectives
-  précédentes dans [docs/retrospection-V3.md](docs/retrospection-V3.md), comparer
+  précédentes dans [docs/retrospection-V4.md](docs/retrospection-V4.md), comparer
   les mécanismes de la V3 aux ajouts du Devoir 5 et ajouter un lien au README.
   Le texte distingue les bases réutilisées des changements de règles nécessaires.
 - **Sources :** rétrospectives V1/V2, conception, ADR-0011 et ADR-0018 à 0020,

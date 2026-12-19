@@ -2,7 +2,7 @@
 
 - **Statut :** demande humaine confirmée; implémentation à revoir
 - **Date :** 2026-12-18
-- **Demande concernée :** D5 §4; complète l'ADR-0023
+- **Demande concernée :** §5.4 complète l'ADR-0023
 
 ## Besoin et décision humaine
 

@@ -1,12 +1,19 @@
-# Déploiement D5 §4 — ALB, deux EC2 et RDS
+# Déployer Café Dolbeau sur AWS — ALB, deux EC2 et RDS
 
-Ce guide remplace le parcours de production D4 pour le pipeline `deploy.yml`.
-Le code et les procédures sont préparés; **aucune ressource AWS n'a été modifiée
-par cette implémentation**. La migration, la restauration et la vidéo restent
-des opérations réelles à réaliser et à documenter. La correction D4 a été
-confirmée par l'équipe. Décisions : [ADR-0021](adr/0021-DEPLOIEMENT_D5.md).
+Exécuter les commandes depuis la racine de votre clone, dans un terminal Bash
+(Linux, WSL2 ou macOS). Utiliser votre propre dépôt GitHub, votre compte AWS et
+un domaine administré dans Cloudflare. Remplacer les valeurs en majuscules et
+`cafe.example.com` par celles de votre installation.
 
-## Architecture et limites
+Choisir le parcours correspondant à votre situation :
+
+| Situation | Mode du lanceur | Étapes |
+| --- | --- | --- |
+| Première installation, sans infrastructure ni données D4 | `fresh` | Préparer les accès, puis suivre « Installation neuve sans D4 » |
+| Installation D4 existante avec PostgreSQL sur EC2 | `initial` | Préparer les accès et mettre à jour le bootstrap, puis transférer les données |
+| Installation D5 déjà en service | `rolling` | Vérifier les accès et le runner, puis lancer la mise à jour |
+
+## Infrastructure déployée
 
 ```text
 Internet → Cloudflare proxy HTTPS → ALB HTTPS / ACM
@@ -32,15 +39,45 @@ le site. Le plan de bascule les retire.
 Le marqueur AWS « FreeTierEligible » est contrôlé avant le plan, ainsi que la
 disponibilité du couple PostgreSQL 17 / `db.t3.micro`. Vérifier aussi le régime
 du compte et ses crédits : deux EC2, l'ALB, RDS, EBS et les IPv4 publiques ne
-constituent pas une promesse de gratuité. Le service doit rester disponible
-jusqu'au **22 décembre 2026 au minimum**; aucun arrêt automatique n'est prévu.
+constituent pas une promesse de gratuité. Prévoir les frais de fonctionnement;
+aucun arrêt automatique n'est prévu.
+
+## Préparer une première installation
+
+1. Préparer un compte AWS avec les droits d'amorçage, un dépôt GitHub que vous
+   administrez et une zone DNS Cloudflare active pour votre domaine.
+2. Installer Git, Python 3.12, GitHub CLI, AWS CLI v2 et Terraform 1.11.4.
+   Préparer un runner Ubuntu x64 avec Docker Engine, Compose et Buildx.
+   Les commandes par système sont dans la section
+   [Installer les outils](deploiement.md#2-installer-les-outils) du guide existant.
+3. Copier le projet dans votre dépôt, cloner ce dépôt et connecter GitHub CLI
+   selon [Créer le dépôt personnel](deploiement.md#3-créer-le-dépôt-personnel-et-la-clé-ssh).
+   Sélectionner votre dépôt avec `gh repo set-default PROPRIETAIRE/DEPOT`.
+   Pour D5, le lanceur utilise ce dépôt ou l'option `--repo`; aucune configuration
+   privée locale n'est nécessaire pour le sélectionner.
+4. Ouvrir une session AWS et créer le bucket d'état et le rôle GitHub selon
+   [Amorcer AWS et la fédération GitHub](deploiement.md#5-amorcer-aws-et-la-fédération-github).
+   Fournir vos propres valeurs `--repository`, `--owner-id` et `--repository-id`
+   à `infra/scripts/bootstrap.py`; ne pas conserver les identifiants par défaut
+   du dépôt d'origine. Revoir les permissions avant de les appliquer.
+5. Dans votre dépôt GitHub, créer l'environnement `production`, puis renseigner
+   les variables et secrets du tableau ci-dessous. Pour une installation neuve,
+   choisir un bucket d'état propre à cette installation et `ACM_READY=false`.
+6. Installer et démarrer le runner suivant
+   [Installer le runner Linux x64](deploiement.md#7-installer-et-démarrer-le-runner-linux-x64).
+   Vérifier qu'il est en ligne dans votre dépôt.
+
+Utiliser ces sections pour les prérequis uniquement, puis revenir à ce guide.
+Pour une installation neuve D5, passer directement au mode `fresh` : le domaine
+pointera vers l'ALB. La création d'un tunnel Cloudflare, Certbot, le déploiement
+D4 et le transfert local par SSH du guide historique ne sont pas nécessaires.
 
 ## Préparer les accès et la revue
 
-1. Conserver le backend Terraform D4 et les valeurs existantes. Ne pas importer
+1. Pour un D4 existant, conserver son backend Terraform et ses valeurs. Ne pas importer
    un état vide, remplacer l'EC2 ni retirer `prevent_destroy`. La protection du
-   plan continue de refuser EC2/EBS et refuse désormais la suppression ou le
-   remplacement RDS, ainsi que l'affaiblissement de ses protections.
+   plan refuse la suppression ou le remplacement des EC2, disques EBS et RDS,
+   ainsi que l'affaiblissement des protections RDS.
 2. Revoir la modification de `infra/bootstrap/main.tf` avec les paramètres
    réels du dépôt utilisés au D4. Elle ajoute ALB, ACM, RDS et Access Analyzer,
    en conservant le sujet OIDC `production` du D4.
@@ -49,12 +86,12 @@ jusqu'au **22 décembre 2026 au minimum**; aucun arrêt automatique n'est prévu
    `python3 infra/scripts/validate-policies.py CHEMIN_DU_PLAN.json`.
    Revoir la totalité du diff et des permissions, puis appliquer **ce plan**
    avec un opérateur autorisé selon le parcours bootstrap D4.
-3. Conserver uniquement l'environnement GitHub **production** avec les secrets
-   et variables du D4. Le lanceur attend le calcul réussi du plan, télécharge
+3. Utiliser l'environnement GitHub **production**. Pour un D4 existant, conserver
+   ses secrets et variables. Le lanceur attend le calcul réussi du plan, télécharge
    son paquet, affiche le texte intégral et attend Entrée après revue.
    Il déclenche alors une seconde exécution qui applique ce plan précis.
    Aucun environnement supplémentaire ni relecteur GitHub obligatoire n'est
-   à configurer. La revue humaine du diff et du plan reste à documenter.
+   à configurer. Lire le diff et le plan avant de confirmer leur application.
 4. Le runner Linux x64 doit avoir Docker/Compose, Buildx, AWS CLI, Terraform et
    Python. Les tests requièrent Docker et PostgreSQL de test; aucun test ne
    doit viser RDS de production.
@@ -110,48 +147,43 @@ pour cette mise à jour D5. Une fois les permissions mises à jour, redémarrer
 uniquement les jobs en échec du plan distant; le lanceur peut alors reprendre
 son ID existant, sans supprimer `.deploy/parcours-d5.json`.
 
-La décision d'utiliser uniquement `production` est consignée dans
-l'[ADR-0023](adr/0023-ENVIRONNEMENT_PRODUCTION.md). L'ancien contrôle qui lisait
-`production-apply` n'est plus utilisé. Cet environnement n'a pas à être créé
-ni supprimé. La confirmation locale ne garantit pas un relecteur distinct
-techniquement imposé par GitHub; l'équipe conserve les preuves de sa revue.
-
 Un échec de `preflight-d5.py` sur `rds describe-db-engine-versions` ne signifie
 pas que PostgreSQL 17.9 est indisponible : l'appel peut être refusé avant
-de retourner les versions. Le code AWS est désormais conservé dans l'erreur,
+de retourner les versions. Le code AWS est conservé dans l'erreur,
 avec les détails arbitraires masqués. Si le code indique `AccessDenied`,
 vérifier la mise à jour du bootstrap D5 et les droits réels du rôle
 `cafedolbeau-github-production` avant de relancer. La politique locale inclut
 `rds:Describe*`; sa présence dans Git ne prouve pas son application sur AWS.
 Ne pas retirer le précontrôle ni supprimer l'état pour contourner ce refus.
 
-**Policy was NOT validated — manual review required before attachment.**
-Access Analyzer n'a pas été exécuté contre AWS pendant cette implémentation.
+Exécuter la validation Access Analyzer avant d'appliquer les permissions.
 Le contrôle du pipeline bloque si une politique est inconnue, non validable,
 ou contient un constat ERROR/SECURITY_WARNING. Il couvre les permissions,
 les politiques de confiance et les politiques S3; conserver ses résultats
-réels avec la revue. Référence : [validation AWS](https://docs.aws.amazon.com/cli/latest/reference/accessanalyzer/validate-policy.html).
+avec le plan revu.
 
-Conserver ces **variables dans l'environnement GitHub `production` existant**.
+Renseigner ces **variables dans l'environnement GitHub `production`**.
 Il n'est pas nécessaire de les recopier au niveau du dépôt ou dans un autre
 environnement. Le workflow les charge au début des étapes de chaque job AWS,
 une fois `production` disponible :
 
 | Variable | Valeur / exemple fictif |
 | --- | --- |
-| `AWS_REGION` | `us-east-2`, région existante |
-| `AWS_ROLE_ARN` | ARN du rôle GitHub existant, mis à jour après revue |
-| `TF_STATE_BUCKET` | Bucket privé du backend D4 |
-| `PUBLIC_DOMAIN` | `cafe.example.com`, domaine déjà utilisé |
-| `SSH_ALLOWED_CIDRS`, `SSH_PUBLIC_KEY` ou `SSH_PUBLIC_KEYS` | Valeurs D4 conservées; SSH sera fermé après bascule |
+| `AWS_REGION` | `us-east-2` |
+| `AWS_ROLE_ARN` | ARN du rôle GitHub obtenu au bootstrap |
+| `TF_STATE_BUCKET` | Bucket privé créé au bootstrap; conserver celui du D4 si existant |
+| `PUBLIC_DOMAIN` | `cafe.example.com`, votre domaine public |
+| `SSH_ALLOWED_CIDRS` | Liste JSON d'IPv4 autorisées en `/32`, par exemple `["203.0.113.10/32"]`; conserver les valeurs D4 si existantes |
+| `SSH_PUBLIC_KEY` ou `SSH_PUBLIC_KEYS` | Une clé publique SSH sur une ligne, ou une liste JSON de clés publiques; requise par Terraform même en mode `fresh`, sans ouverture SSH |
 | `RDS_ENGINE_VERSION` | Version mineure 17 disponible, par exemple `17.9` après vérification |
 | `RDS_PASSWORD_VERSION` | `1`; incrémenter seulement lors d'une rotation coordonnée |
 | `ACM_READY` | `false`, puis `true` après validation DNS et émission du certificat |
 
-Dans **production**, conserver les secrets GitHub existants
-`SECRET_KEY` et `POSTGRES_PASSWORD`. Aucune duplication n'est nécessaire.
-Conserver les valeurs D4 pour préserver
-les sessions et permettre le client de comparaison de la source. Le mot de
+Dans **production**, ajouter les secrets GitHub `SECRET_KEY` et
+`POSTGRES_PASSWORD` avec des valeurs aléatoires propres à votre installation,
+conservées dans un gestionnaire de mots de passe. Pour une migration D4,
+conserver les valeurs existantes pour préserver les sessions et permettre
+le client de comparaison de la source. Le mot de
 passe accepté fait 32 à 128 caractères parmi lettres, chiffres et `_+=.!-`.
 Si le secret D4 ne respecte pas ce format, arrêter avant la bascule : une
 rotation coordonnée doit être décidée, pas improvisée. Ne pas changer un secret
@@ -193,7 +225,6 @@ Les mots historiques (`APPLIQUER`, `BASCULER`, `OUVRIR`, etc.) restent acceptés
 sans distinction de casse, ainsi que `oui` ou `o`. Une réponse non reconnue
 redemande la confirmation; Ctrl+C ou une fin d'entrée n'accepte jamais.
 Entrée confirme que la vérification affichée a été faite par l'opérateur.
-Décision : [ADR-0025](adr/0025-CONFIRMATIONS_DEPLOIEMENT.md).
 Le plan et l'application ont chacun un ID et une URL GitHub distincts.
 Deux pauses expliquent les
 changements Cloudflare à réaliser : CNAME de validation ACM, puis CNAME du
@@ -223,31 +254,21 @@ avec revue humaine; le script ne réimporte pas automatiquement une base.
 
 Si `rolling` s'arrête sur `HTTP 403` lors du contrôle public `/healthz`,
 consulter les événements de sécurité Cloudflare avec l'heure et le Ray ID.
-L'événement du 18 décembre à 18:58:41 EST (Ray `a6c21df5b9e6dd26`) confirme
-un blocage **Browser Integrity Check** du client `Python-urllib/3.12` lors
-de `50414203321`. Les contrôles du déploiement s'identifient désormais comme
-`CafeDolbeau-Deployment/1.0`, avec `Accept: application/json`, conformément
-à la [recommandation Cloudflare](https://developers.cloudflare.com/waf/tools/browser-integrity-check/).
+Rechercher la règle ou le contrôle qui refuse la requête du client
+`CafeDolbeau-Deployment/1.0` avec `Accept: application/json`.
 Le contrôle reste effectué via le domaine public; un 403 n'autorise jamais
 la réouverture et aucun contrôle n'est remplacé par un accès direct à l'ALB.
 En cas d'erreur, seul le statut, un Ray ID au format attendu et l'indication
 éventuelle d'un défi sont ajoutés au diagnostic, sans corps ni cookies.
 
-Après revue et publication de cette correction, reprendre le plan avec la
-commande ci-dessous. L'acceptation de ce client reste à vérifier dans AWS/Cloudflare.
-Si BIC le bloque toujours, examiner l'événement avant tout changement de règle.
-Une exception BIC peut être limitée à l'hôte du site, la méthode GET et
-`/healthz` : une règle personnalisée `Skip` sélectionnant uniquement
-**Browser Integrity Check**, selon la documentation Cloudflare. Conserver
-les autres protections et documenter tout changement réellement effectué.
+Si Browser Integrity Check est la cause confirmée, examiner une exception
+limitée à l'hôte du site, la méthode GET et `/healthz`, sélectionnant uniquement
+ce contrôle. Conserver les autres protections et vérifier à nouveau le domaine
+public après toute adaptation.
 
-Un job `plan` échoué ne lance ni transfert ni application. Une bascule peut
-cependant avoir réussi à une étape précédente, comme avant l'ouverture.
-L'exécution `50411058554`, par exemple, échoue dans un test Terraform D4 qui
-héritait de `TF_VAR_deployment_phase=cutover` : il exigeait une t3.small et les
-ports D4 alors que le scénario était devenu D5. Les variables des tests
-fixent maintenant `prepare`, avec des scénarios explicites `rolling`,
-`fresh_prepare` et `cutover`. Les assertions D4 restent présentes.
+Un job `plan` échoué ne lance ni transfert ni application. Vérifier toutefois
+les étapes précédentes : une bascule peut avoir réussi avant l'échec du plan
+d'ouverture.
 
 Après revue du diff, commit et push des corrections sur `main`, reprendre :
 
@@ -270,24 +291,13 @@ Une application Terraform échouée peut avoir créé des ressources et enregist
 un nouvel état. Ne pas relancer l'ancien job d'application ni réutiliser son
 plan sauvegardé. Conserver l'état, la progression et toutes les ressources.
 
-Le journal du job `155511974634` (exécution `50403555572`) montre la création
-de la seconde EC2, du certificat et de ressources réseau, puis deux refus :
+Lire les erreurs du job et identifier les ressources déjà créées dans l'état.
+En cas de permission ALB manquante, revoir et mettre à jour le bootstrap selon
+la procédure ci-dessus. En cas de `FreeTierRestrictionError` RDS, vérifier
+les restrictions du compte et la configuration demandée : PostgreSQL 17,
+`db.t3.micro` et un jour de sauvegardes. Conserver les sauvegardes activées.
 
-- ALB : permission `ec2:ValidateSecurityGroupQuotasForInterface` manquante.
-  La politique bootstrap inclut désormais cette action, limitée à la région
-  configurée. Refaire `bootstrap.py --plan-existing`, attendre la validation
-  Access Analyzer, revoir le nouveau plan et appliquer ce fichier exact selon
-  la procédure ci-dessus. Ne pas réutiliser un ancien plan bootstrap.
-  [AWS documente cette permission dépendante](https://docs.aws.amazon.com/elasticloadbalancing/latest/userguide/managed-policies.html).
-- RDS : `FreeTierRestrictionError` refuse les sept jours de sauvegardes avec
-  le plan du compte. L'équipe a depuis abandonné cette durée non imposée par
-  B8 : l'[ADR-0024](adr/0024-RETENTION_RDS_D5.md) fixe la configuration à un jour,
-  avec un contrôle exigeant toujours une rétention positive. Son acceptation
-  par le plan du compte reste à vérifier dans AWS. Ne pas désactiver les
-  sauvegardes. L'exécution suivante `50405860549` a bien créé l'ALB mais a
-  encore échoué sur RDS avec l'ancienne durée; un nouveau plan est nécessaire.
-
-Après résolution des deux blocages, revue humaine du diff et publication des
+Après résolution de la cause, revue du diff et publication des éventuelles
 corrections sur `main`, demander un **nouveau plan** :
 
 ```bash
@@ -315,15 +325,13 @@ python3 infra/scripts/deployer.py --mode rolling
 utilise le clone sélectionné. `--ref TAG_OU_SHA` choisit la version distante
 au départ d'un nouveau parcours. Aucun fichier privé n'est lu. L'initialisation
 des permissions IAM reste un prérequis administratif décrit plus haut;
-le lanceur ne les modifie pas. API CLI utilisées :
-[variables d'environnement](https://cli.github.com/manual/gh_variable_list),
-[mise à jour d'une variable](https://cli.github.com/manual/gh_variable_set).
+le lanceur ne les modifie pas.
 
 ## Installation neuve sans D4
 
 Ce parcours est réservé à une nouvelle installation : **ne pas choisir `fresh`
 pour remplacer une base D4 existante**, et ne pas vider un état ou une base
-pour rendre ce mode admissible. Décision : [ADR-0022](adr/0022-INSTALLATION_D5_NEUVE.md).
+pour rendre ce mode admissible.
 
 Les prérequis administratifs restent nécessaires même sans D4 : bucket/backend
 Terraform et rôle IAM créés selon le bootstrap, environnement `production`
@@ -369,12 +377,8 @@ sudo bash -c 'cd /opt/cafedolbeau/d5/current && docker compose --project-name ca
 ```
 
 Créer ensuite les succursales et comptes nécessaires via l'administration.
-Les preuves ALB, sessions, panne et restauration restent à recueillir. Sans
-D4, aucune comparaison historique `balances` n'est possible : cette installation
-ne constitue pas la preuve du transfert exigé en B4 lorsque D4 existe.
-
-Le contrôle d'état utilise la [sortie JSON de Terraform](https://developer.hashicorp.com/terraform/cli/commands/show),
-conservée localement sous `.deploy`, sans affichage ni envoi comme artefact.
+Vérifier la connexion, les accès aux succursales et une opération depuis
+l'application avant de donner accès aux utilisateurs.
 
 ## Les modes du pipeline
 
@@ -404,8 +408,7 @@ python3 infra/scripts/suivre-deploiement.py --lancer --mode rolling --apply --re
 Sans `--mode` ni `--apply`, `--lancer` conserve préparation et plan seul.
 Le lanceur guidé ci-dessus évite de saisir chaque phase manuellement.
 Le paquet contient `d5.tfplan`, `plan.txt` et `review.json`; il expire après un
-jour. Le téléchargement entre exécutions utilise les paramètres officiels
-[run-id et github-token](https://github.com/actions/download-artifact#download-artifacts-from-other-workflow-runs-or-repositories).
+jour.
 Un paquet absent/expiré ou une configuration modifiée exige un nouveau plan
 et une nouvelle revue, sans confirmation automatique ni suppression de données.
 
@@ -452,8 +455,8 @@ Lancer `cutover` avec `apply=true` et revoir le plan avant approbation :
    `/healthz` et les statiques répondent, les routes applicatives retournent 503.
 
 Les sorties SSM contiennent les IDs des commandes, jamais les secrets. Les
-fichiers de preuve contiennent des données clients : ne pas les pousser dans
-Git ni les présenter intégralement dans une vidéo publique.
+exports contiennent des données clients : les conserver dans un emplacement
+privé, hors de Git et des journaux publics.
 
 ### 3. DNS Cloudflare, puis `rolling` — rouvrir et mettre à jour
 
@@ -527,7 +530,7 @@ les sauvegardes pour recommencer.
 - Après réouverture des écritures sur RDS : revenir vers la base D4 demande
   un nouveau transfert des écritures. Ne jamais simplement repointer le domaine.
 
-## Sauvegardes et restauration B8
+## Sauvegardes et restauration
 
 RDS conserve un jour de sauvegardes automatiques (fenêtre 07:00–07:30 UTC),
 avec protection de suppression et snapshot final obligatoire. Vérifier réellement
@@ -574,31 +577,3 @@ Consigner instant demandé, ID/endpoint restauré, résultats et durée. Si des
 instant, pas à l'état actuel. La suppression de **la copie seulement** nécessite
 une validation distincte de l'équipe, avec IDs exacts, preuves conservées et
 procédure de snapshot/restauration approuvée. Aucun script ne la supprime.
-
-## Vérifications et vidéo B1–B10
-
-| Exigence | Preuve réelle à conserver |
-| --- | --- |
-| B1 | Deux IDs EC2, type admissible, même SHA et mêmes IDs d'images; aucun serveur PostgreSQL dans leurs piles D5 |
-| B2 | Domaine Cloudflare vers ALB, certificat, listeners et disponibilité jusqu'au 22 décembre minimum |
-| B3 | Deux cibles saines, `/healthz` Django exécutant `SELECT 1`; retrait d'une instance et site encore accessible |
-| B4 | RDS privé, dump conservé, comptages et soldes identiques avant/après restauration et soldes après migrations |
-| B5 | Règles SG, absence d'accès direct EC2/SSH et refus d'accès public à RDS |
-| B6 | Même session dans deux requêtes servies par des cibles différentes; statiques sur chacune, affinité désactivée |
-| B7 | Une étape SSM de migration sur EC2 #1 et marqueur de release; redémarrage app sans migration |
-| B8 | Sept jours de sauvegardes et preuve de restauration vers une nouvelle instance privée |
-| B9 | Noms des secrets GitHub et mécanisme commun, sans afficher valeurs ou configuration interpolée |
-| B10 | Vidéo de ces preuves et panne contrôlée d'une EC2 |
-
-Pour la vidéo, afficher l'architecture et la version, se connecter, naviguer et
-ouvrir un fichier statique, puis arrêter **une EC2 choisie** dans AWS. Attendre
-son retrait des cibles saines et montrer une requête dynamique non mise en cache
-sur la cible restante, avec la même session. Redémarrer l'EC2, attendre SSM et
-deux cibles saines, puis montrer les soldes et les preuves de restauration.
-Ne pas arrêter les deux instances. L'ALB ne supprime pas toutes les erreurs
-possibles sur les requêtes déjà en vol au moment d'une panne brutale : démontrer
-la continuité après détection, sans promettre zéro requête perdue.
-
-Pour dix cafés, étudier ensuite capacité RDS, Multi-AZ, supervision, dimensionnement
-et déploiements compatibles; Auto Scaling, répliques et partitionnement restent
-hors du travail demandé ici.

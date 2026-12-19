@@ -493,11 +493,11 @@ La gestion des promotions et de leurs compteurs partagés entre les succursales
 participantes est justifiée dans l’[ADR-0011 — Gestion de la fidélité avec plusieurs succursales](adr/0011-PROMOTIONS.md).
 
 Le Devoir 5 ajoute les promotions à **étampes communes**, documentées dans
-les ADR [0019 — configuration](adr/0019-PROMOTIONS_CONFIGURABLES.md),
-[0020 — fidélité](adr/0020-FIDELITE_PROMOTIONS.md),
-[0021 — coût](adr/0021-COUT_PROMOTIONS.md) et
-[0022 — périmètre](adr/0022-PERIMETRE_PROMOTIONS.md), un par demande du devoir.
-L’ADR-0018 est conservé comme synthèse initiale, précisée par ces quatre ADR.
+les ADR [0018 — configuration](adr/0018-PROMOTIONS_CONFIGURABLES.md),
+[0019 — fidélité](adr/0019-FIDELITE_PROMOTIONS.md) et
+[0020 — coût](adr/0020-COUT_PROMOTIONS.md), un par demande documentée.
+Aucun ADR correspondant à la référence antérieure « §2.4 — périmètre »
+n’est présent dans le dépôt.
 Les créations dans l’administration
 utilisent ce régime : N étampes par achat direct, dont N − 1 bonus, dans le
 compteur commun `nombre_cafes_fidelite`. Une promotion est limitée ou hebdomadaire,
