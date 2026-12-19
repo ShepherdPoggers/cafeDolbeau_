@@ -492,6 +492,16 @@ au [guide V5](docs/deploiement.md#vérification) et les corrections au
 [présent journal](#incidents-observés-et-corrections). Aucun résultat AWS
 supplémentaire n’a été fourni pendant cette vérification.
 
+Nous avons demandé à l’agent de recentrer la [conception](docs/conception.md)
+sur les promotions et d’alléger les [migrations historiques](docs/migration.md).
+Il a repris les conseils Docker encore utiles dans le
+[README](README.md#persistance-et-dépannage-de-postgresql), puis retiré
+le guide Docker V3. Nous lui avons finalement demandé de rétablir les
+rétrospectives [V1](docs/retrospection-V1.md) et [V2](docs/retrospection-V2.md)
+et de regrouper leurs liens avec celui de la V4 dans le [README](README.md#documentation).
+Nous avons gardé le nom `retrospection-V4.md` pour rester cohérents avec
+les versions précédentes.
+
 ### Réflexion personnelle
 
 **Quelle décision avons-nous refusé de laisser à l’agent, et pourquoi ?**

@@ -104,6 +104,49 @@ ayant effectué une opération dans cette succursale. Les soldes restent ceux
 du réseau. La commande `stop` conserve les volumes. Pour redémarrer, reprendre
 la commande de démarrage sans recharger les données de démonstration.
 
+### Persistance et dépannage de PostgreSQL
+
+Pour retrouver les données, redémarrer avec le même nom de projet
+(`cafe-v5-local`). Conserver ensemble les volumes `postgres_data` et
+`runtime_secrets`. Le premier contient la base, le second les secrets
+utilisés au démarrage.
+
+```bash
+docker compose --env-file .env.example -f docker/compose.yaml -p cafe-v5-local ps -a
+docker compose --env-file .env.example -f docker/compose.yaml -p cafe-v5-local logs --tail 50 db init app
+```
+
+Au démarrage, `secrets` et `init` doivent se terminer avec le code 0.
+Les services `db`, `app` et `proxy` doivent ensuite être en bonne santé.
+En cas de refus d’authentification PostgreSQL, vérifier le projet, les
+volumes et les variables du terminal. PostgreSQL conserve le mot de passe
+de sa première initialisation. Rétablir la configuration d’origine sans
+régénérer les secrets ni supprimer les volumes.
+
+## Développer avec Django hors de Docker
+
+Pour utiliser le rechargement automatique de Django, démarrer une base
+de développement distincte avec [Compose pour le développement](docker/compose.dev.yaml).
+Dans un terminal Bash dédié, activer l’environnement virtuel Python.
+Définir et exporter `SECRET_KEY` et `POSTGRES_PASSWORD` avec des valeurs
+privées réservées à ce projet. Les conserver pour les prochains démarrages.
+Si le proxy local occupe le port 8000, l’arrêter dans son terminal d’origine.
+
+```bash
+python -m pip install -r requirements.txt
+docker compose --env-file .env.example -f docker/compose.yaml -f docker/compose.dev.yaml -p cafe-v5-dev up -d --build --wait db
+export DJANGO_SETTINGS_MODULE=config.settings_development DJANGO_LOAD_DOTENV=false
+export CAFE_DB_ENGINE=postgresql POSTGRES_DB=cafe_dolbeau POSTGRES_USER=cafe_dolbeau
+export POSTGRES_HOST=127.0.0.1 POSTGRES_PORT="${POSTGRES_DEV_PORT:-5432}"
+python src/manage.py migrate
+python src/manage.py runserver
+```
+
+Le port PostgreSQL est accessible uniquement sur la boucle locale.
+La [configuration de développement](src/config/settings_development.py)
+active le débogage par défaut. Fermer ce terminal après la séance pour
+éviter de réutiliser ses variables avec la pile de démonstration.
+
 ## Tests
 
 À la racine, lancer la suite Django sur PostgreSQL de test, puis les tests
@@ -137,8 +180,8 @@ done
 ## Documentation
 
 - [Déploiement V5, budget, procédures et preuves](docs/deploiement.md)
-- [Rétrospective du D4](docs/retrospection-V4.md)
+- Rétrospectives [V1](docs/retrospection-V1.md), [V2](docs/retrospection-V2.md) et [V4](docs/retrospection-V4.md)
 - [Conception et règle de calcul](docs/conception.md#programme-de-fidélité)
 - [Décisions d’architecture](docs/adr/)
 - [Consignes de l’agent](AGENTS.md) et [journal du devoir 5](AI-USAGE.md#devoir-5)
-- [Migration V1 vers V2](docs/migration.md) et [guide Docker V3](docs/dockerDeploiement.md)
+- [Migrations historiques de la V1 à la V3](docs/migration.md)
