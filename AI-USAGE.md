@@ -187,8 +187,9 @@ confirmation du routage Cloudflare et de la réouverture.
 
 Nous avons aussi demandé une installation sans D4. L’agent a ajouté les phases
 `fresh_prepare` et `fresh`, décrites dans l’[ADR-0022](docs/adr/0022-INSTALLATION_D5_NEUVE.md).
-Les [tests de ce parcours](docs/validation-D5.md#L221-L235) couvrent notamment
-le refus d’une base non vide ou inaccessible et l’ordre des migrations.
+Les [tests de ce parcours](infra/tests/test_d5_fresh.py) vérifient que le
+script refuse une installation sur une infrastructure existante et s’arrête
+avant les migrations si la base est inaccessible ou contient déjà des données.
 
 #### Du premier plan à la confirmation
 
@@ -203,10 +204,11 @@ ont bloqué cet accès. Les tests utilisent maintenant un répertoire temporaire
 Nous avons refusé de recopier les variables et les secrets GitHub. Une
 première solution utilisait un second environnement, `production-apply`,
 pour la revue. Le lancement s’est arrêté lors de la vérification de cet
-environnement. Nous avons choisi de conserver uniquement `production` et de
-relire le plan dans le terminal. L’[ADR-0023](docs/adr/0023-ENVIRONNEMENT_PRODUCTION.md) décrit les
-deux exécutions distinctes, l’une pour calculer le plan et l’autre pour
-appliquer le plan approuvé.
+environnement. L’agent n’a pas pu joindre `api.github.com` pour déterminer
+si `production-apply` existait. Nous avons choisi de conserver uniquement
+`production` et de relire le plan dans le terminal. L’[ADR-0023](docs/adr/0023-ENVIRONNEMENT_PRODUCTION.md)
+décrit les deux exécutions distinctes, l’une pour calculer le plan et l’autre
+pour appliquer le plan approuvé.
 
 À notre demande, appuyer sur Entrée après la lecture du plan suffit pour
 en autoriser l’application. La saisie de `APPLIQUER` reste facultative.
@@ -217,54 +219,56 @@ Voir l’[ADR-0025](docs/adr/0025-CONFIRMATIONS_DEPLOIEMENT.md).
 
 #### Incidents observés et corrections
 
-1. **Premier plan distant.** L’[exécution `50398458736`](docs/validation-D5.md#L161-L178)
-   a réussi les 371 tests Django, les 11 tests JavaScript et les 9 tests
-   Terraform avant d’échouer à l’étape `rds describe-db-engine-versions`.
-   Le message initial masquait le code d’erreur. L’agent a corrigé le
-   diagnostic sans exposer le contenu complet de la réponse AWS.
-2. **Permissions du D4.** La liste transmise à l’agent montrait que le rôle
-   GitHub utilisait encore la politique du D4. L’agent a ajouté le mode `--plan-existing`
-   au [script de préparation IAM](infra/scripts/bootstrap.py). Il vérifie le
-   compte, sauvegarde l’état existant et refuse tout remplacement du rôle
-   ou changement de la relation de confiance. Les [quatre tests ciblés](docs/validation-D5.md#L142-L158)
-   ont réussi.
-3. **Préparation partielle.** Après notre approbation, l’[exécution `50403555572`](docs/validation-D5.md#L106-L135)
-   (tâche `155511974634`) a créé la seconde instance EC2 et le certificat ACM.
-   La création de l’ALB a échoué faute de permission `ec2:ValidateSecurityGroupQuotasForInterface`.
-   L’agent a ajouté cette permission et une option pour recalculer le plan
-   à partir des ressources déjà créées.
-4. **Sauvegardes RDS.** AWS a refusé les sept jours de rétention lors de la
-   préparation, puis de nouveau lors de l’[exécution `50405860549`](docs/validation-D5.md#L79-L104).
-   L’exigence B8 demande des sauvegardes automatiques et un essai de
-   restauration. La durée de sept jours venait de notre plan initial.
-   Nous avons retenu un jour de rétention dans l’[ADR-0024](docs/adr/0024-RETENTION_RDS_D5.md).
-   L’agent a adapté Terraform, la vérification du plan et le guide de restauration.
-5. **Test de bascule.** Après la mise en place de HTTPS (`50410911029`), le
-   [plan `50411058554`](docs/validation-D5.md#L28-L48) a échoué avant le
-   transfert (tâche `155537316929`). Un test du D4 héritait de la phase
-   `cutover`. L’agent a isolé les scénarios des deux devoirs en conservant
-   les assertions existantes.
-6. **Réouverture du site.** Le [plan `50414203321`](docs/validation-D5.md#L3-L26)
-   (tâche `155547952848`) a réussi les dix tests Terraform. Le contrôle de `/healthz`
-   a reçu une réponse HTTP 403. L’événement Cloudflare que nous avons transmis
-   (Ray ID `a6c21df5b9e6dd26`) a permis d’identifier le blocage par Browser
-   Integrity Check. L’agent a remplacé l’identifiant HTTP `Python-urllib/3.12`
-   par `CafeDolbeau-Deployment/1.0` sans modifier les règles Cloudflare.
+Le guide de déploiement regroupe les [exécutions GitHub Actions du 18 décembre](docs/deploiement.md#exécutions-github-actions-du-18-décembre-2026)
+et les résultats de chaque étape.
+
+1. **Précontrôle RDS.** Le message de la tâche `155494409834` masquait le
+   code d’erreur AWS. On ne pouvait donc pas conclure à un refus d’accès.
+   L’agent a corrigé le [diagnostic](infra/scripts/preflight-d5.py) pour
+   afficher le code sans exposer la réponse complète.
+2. **Permissions du D4.** La politique du rôle GitHub que nous avons fournie
+   à l’agent ne couvrait pas RDS, l’ALB ni ACM. L’agent a ajouté l’option
+   `--plan-existing` au [script de préparation IAM](infra/scripts/bootstrap.py).
+   Le script vérifie le compte et sauvegarde l’état existant. Les
+   [quatre tests initiaux](infra/tests/test_bootstrap_update.py) ont réussi.
+   Ils vérifient notamment que le script laisse le bucket S3 intact et refuse
+   tout remplacement du rôle ou changement de sa relation de confiance.
+3. **Préparation partielle.** Après notre approbation, la tâche `155511974634`
+   a échoué lors de la création de l’ALB. L’agent a ajouté la permission
+   `ec2:ValidateSecurityGroupQuotasForInterface` dans la région configurée.
+   L’option `--replan-prepare` permet de repartir des ressources déjà créées
+   et de soumettre un nouveau plan à notre approbation.
+4. **Sauvegardes RDS.** Après deux refus d’AWS, nous avons revu notre choix
+   initial de sept jours. L’exigence B8 demande des sauvegardes automatiques
+   et un essai de restauration. Nous avons retenu un jour de rétention dans
+   l’[ADR-0024](docs/adr/0024-RETENTION_RDS_D5.md). L’agent a adapté Terraform,
+   la vérification du plan et le guide de restauration.
+5. **Test de bascule.** Dans la tâche `155537316929`, un test du D4 héritait
+   de la phase `cutover`. L’agent a fixé la phase de ce test à `prepare` et
+   ajouté un [scénario distinct pour la bascule](infra/app/tests/infrastructure.tftest.hcl)
+   en conservant les assertions du D4.
+6. **Réouverture du site.** L’événement Cloudflare que nous avons transmis
+   (Ray ID `a6c21df5b9e6dd26`) a permis d’attribuer le refus HTTP 403 de la
+   tâche `155547952848` à Browser Integrity Check. L’agent a remplacé
+   `Python-urllib/3.12` par `CafeDolbeau-Deployment/1.0` dans les deux
+   contrôles HTTP sans modifier les règles Cloudflare. Les [tests du client](infra/tests/test_public_health.py)
+   vérifient aussi que le diagnostic n’expose ni le corps de la réponse
+   ni les témoins de connexion.
 
 #### Résultats et limites
 
-Le 18 décembre, **143 des 145 tests d’infrastructure** ont réussi lors de la
-dernière vérification locale. Les deux tests d’intégration Docker ont été
-ignorés. Les **20 tests de protection** ont réussi. Le [rapport de validation](docs/validation-D5.md)
-détaille les résultats intermédiaires et les limites des essais locaux,
-notamment les échecs de connexion à AWS et de démarrage du fournisseur
-Terraform. Les tests HTTP utilisaient des réponses simulées.
+Le 18 décembre, l’agent n’a pas pu accéder à Docker ni démarrer le fournisseur
+AWS de Terraform sur son poste. Les trois tests du verrou PostgreSQL ont été
+ignorés lors de l’essai sur SQLite. Sur les 145 tests d’infrastructure,
+143 ont réussi et les deux intégrations Docker ont été ignorées. Les 20 tests
+de protection ont réussi.
 
-Le [guide de déploiement](docs/deploiement-D5.md) décrit les opérations à
-effectuer dans AWS. Au moment de notre revue, nous n’avions pas de nouvelle
-preuve à joindre pour la validation des permissions IAM, la bascule complète,
-la restauration RDS, la continuité du service en cas de panne ou le succès
-du contrôle public après la correction HTTP.
+Le [bilan local du 19 décembre](docs/deploiement.md#contrôles-locaux-du-19-décembre-2026)
+inclut les essais sur PostgreSQL, les deux intégrations Docker et les tests
+Terraform avec un fournisseur simulé. Au moment de notre revue, nous n’avions
+pas de nouvelle preuve pour la validation IAM, la bascule complète, la
+restauration RDS, la continuité du service en cas de panne ou le succès du
+contrôle public après la correction HTTP.
 
 ### Revue humaine du diff des promotions
 
@@ -359,9 +363,8 @@ Nous avons retenu la solution intégrée dans `96291b6`. Le
 [calcul du plan](.github/workflows/deploy.yml#L55-L59) et son
 [application](.github/workflows/deploy.yml#L154-L159) utilisent tous deux
 `production`. On évite ainsi de recopier les variables et les secrets.
-Le [diagnostic de l’ancien environnement](docs/validation-D5.md#L207-L219)
-n’avait pas permis de confirmer si `production-apply` existait. Nous avons
-relu la [version qui remplace ce contrôle](docs/validation-D5.md#L180-L185).
+Nous avons relu le [parcours de revue du plan](#du-premier-plan-à-la-confirmation)
+qui remplace le contrôle de `production-apply`.
 
 Le [lanceur](infra/scripts/deployer.py#L132-L144) affiche le plan et attend
 notre accord avant de [lancer son application](infra/scripts/deployer.py#L232-L235).
@@ -400,7 +403,7 @@ sans les imposer à la bascule du devoir 5.
 - **Rétention RDS (`bdb2a46` → `29afddb`).** Nous acceptons la
   [rétention d’un jour](infra/app/d5.tf#L177-L184) et le
   [refus d’une durée nulle ou inconnue](infra/scripts/check-plan.py#L15-L25).
-  La fenêtre est courte. Il faut [tester la restauration](docs/deploiement-D5.md#L533-L545)
+  La fenêtre est courte. Il faut [tester la restauration](docs/deploiement.md#sauvegardes-et-restauration)
   dès que l’instant choisi est disponible, avant l’expiration de ce délai.
 - **Contrôle HTTP (`4d8e372` → `d122e81`).** Le
   [contrôle préalable](infra/scripts/preflight-d5.py#L12-L31) identifie le
@@ -480,9 +483,14 @@ restés inchangés.
 Nous lui avons aussi demandé de réunir dans une seule [rétrospective du D4](docs/retrospection-V4.md)
 le bilan du déploiement et les leçons tirées des promotions de la V3.
 
-Les [résultats locaux](docs/deploiement.md#vérification) portent sur le
-répertoire de travail. Aucun résultat AWS supplémentaire n’a été fourni
-pendant cette vérification.
+Nous avons demandé à l’agent de fusionner les trois guides de déploiement.
+Le [guide V5](docs/deploiement.md) rassemble les prérequis communs et
+distingue l’installation neuve, le transfert du D4 et les mises à jour.
+
+À notre demande, l’agent a intégré les résultats du rapport de validation
+au [guide V5](docs/deploiement.md#vérification) et les corrections au
+[présent journal](#incidents-observés-et-corrections). Aucun résultat AWS
+supplémentaire n’a été fourni pendant cette vérification.
 
 ### Réflexion personnelle
 

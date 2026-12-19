@@ -141,4 +141,4 @@ done
 - [Conception et règle de calcul](docs/conception.md#programme-de-fidélité)
 - [Décisions d’architecture](docs/adr/)
 - [Consignes de l’agent](AGENTS.md) et [journal du devoir 5](AI-USAGE.md#devoir-5)
-- [Migration V1 vers V2](docs/migration.md), [guide Docker V3](docs/dockerDeploiement.md) et [archives du D4](docs/deploiement-D4.md)
+- [Migration V1 vers V2](docs/migration.md) et [guide Docker V3](docs/dockerDeploiement.md)

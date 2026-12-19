@@ -4,6 +4,17 @@ L’adresse communiquée par l’équipe est [cafedolbeau.sheperdpoggers.com](ht
 Ce guide décrit la cible du dépôt. La section [Vérification](#vérification)
 distingue les résultats locaux des preuves à recueillir sur le déploiement.
 
+| Situation | Point de départ | Mode du lanceur |
+| --- | --- | --- |
+| Première installation, sans données du D4 | [Préparer les accès](#préparer-les-accès), puis [installer la V5](#refaire-le-déploiement-à-partir-de-zéro) | `fresh` |
+| D4 en service avec PostgreSQL sur EC2 | [Vérifier le rôle du D4](#mettre-à-jour-le-rôle-du-d4), puis [lancer le transfert](#refaire-le-déploiement-à-partir-de-zéro) | `initial` |
+| V5 en service | [Mettre à jour les deux instances](#mise-à-jour) | `rolling` |
+| Exécution interrompue | [Identifier la dernière étape exécutée](#reprise-après-une-interruption) | Reprise selon le diagnostic |
+
+[Architecture](#diagramme-de-déploiement) · [Budget](#budget-et-crédits) ·
+[Revue du plan](#revue-du-plan) · [Restauration](#sauvegardes-et-restauration) ·
+[Preuves B1 à B10](#preuves-par-exigence) · [Après la correction](#après-la-correction)
+
 ## Diagramme de déploiement
 
 ```text
@@ -34,10 +45,15 @@ port 5432 depuis le groupe des EC2. Les IP publiques des instances servent
 aux connexions sortantes. Il n’y a ni passerelle NAT, ni Auto Scaling, ni
 réplique. Une panne de la base reste un risque pour les deux caisses.
 
-Les deux instances utilisent les mêmes images et le même fichier de
-configuration. Le [manifeste V5](../docker/compose.d5.yaml) ne lance aucun
-serveur PostgreSQL. Le client PostgreSQL sert aux opérations de gestion.
-Le [manifeste local](../docker/compose.yaml) conserve sa propre base.
+Le groupe de l’ALB limite ses sorties aux cibles sur 8080. Les EC2 utilisent
+HTTPS pour SSM, S3 et les téléchargements, HTTP pour les dépôts Ubuntu et
+le port 5432 pour RDS. Les deux sous-réseaux privés de la base se trouvent
+dans des zones différentes. Le stockage RDS est chiffré.
+
+Le [manifeste V5](../docker/compose.d5.yaml) lance Django et Nginx sur
+chaque EC2. Le profil `tools` contient un client PostgreSQL pour les opérations
+ponctuelles. La base du [développement local](../README.md#démarrage-local)
+reste séparée de RDS.
 
 ## Budget et crédits
 
@@ -54,97 +70,496 @@ IPv4, de l’ALB et de RDS jusqu’à la fin de la correction. Prévoir aussi le
 coût temporaire de la restauration. Conserver les tailles micro et RDS
 Single-AZ. Vérifier l’admissibilité effective du compte et de la région.
 
+## Préparer les accès
+
+Les commandes se lancent dans **Bash**, à la racine du clone sauf indication
+contraire. Remplacer les exemples par les valeurs du dépôt et du compte visés.
+Pour un déploiement existant, conserver le dépôt, le bucket, l’état Terraform,
+le domaine, les clés et les secrets déjà utilisés.
+
+### Poste de travail et runner
+
+| Où | Outils et accès |
+| --- | --- |
+| Poste de travail | Git, Python 3.12, GitHub CLI, curl, [AWS CLI v2](https://docs.aws.amazon.com/cli/latest/userguide/getting-started-install.html) et [Terraform 1.11.4](https://developer.hashicorp.com/terraform/install). Accès administrateur au dépôt, à la zone DNS Cloudflare et au compte AWS pour l’amorçage. |
+| Runner GitHub Actions | Linux x64, Git, Python 3.12, AWS CLI v2, [Docker Engine](https://docs.docker.com/engine/install/ubuntu/), Compose v2 et Buildx. Le workflow sélectionne Terraform 1.11.4. |
+
+Sous Windows, utiliser [Ubuntu sous WSL2](https://learn.microsoft.com/en-us/windows/wsl/install)
+avec [l’intégration Docker](https://docs.docker.com/desktop/features/wsl/).
+Sous macOS, garder le poste de travail natif et prévoir un runner Linux x64
+distinct. Vérifier sur le runner que `uname -sm` indique `Linux x86_64` et que
+`docker info`, `docker compose version` et `docker buildx version` fonctionnent
+avec le compte qui exécutera les tâches.
+
+### Dépôt et identité AWS
+
+Créer ou sélectionner le dépôt GitHub de l’équipe avec `main` comme branche
+de déploiement. Se connecter avec `gh auth login`. Si nécessaire, cloner le
+dépôt avec `gh repo clone PROPRIETAIRE/DEPOT` et entrer dans le dossier créé.
+Depuis la racine, vérifier le dépôt et relever les identifiants numériques.
+
+```bash
+git remote -v
+gh auth status
+export CAFE_REPO='PROPRIETAIRE/DEPOT'
+gh repo set-default "$CAFE_REPO"
+export CAFE_OWNER_ID=$(gh api "repos/$CAFE_REPO" --jq '.owner.id')
+export CAFE_REPO_ID=$(gh api "repos/$CAFE_REPO" --jq '.id')
+gh api "repos/$CAFE_REPO" --jq '{depot: .full_name, proprietaire_id: .owner.id, depot_id: .id, branche: .default_branch}'
+```
+
+Pour l’amorçage, ouvrir une session temporaire AWS dans la région `us-east-2`.
+Avec un profil IAM Identity Center déjà configuré, utiliser `aws sso login`
+avec ce profil. Sinon, le parcours utilisé par l’équipe repose sur un profil
+de connexion et un profil compatible avec Terraform.
+
+```bash
+aws login --profile cafedolbeau-console
+aws configure set credential_process 'aws configure export-credentials --profile cafedolbeau-console --format process' --profile cafedolbeau-bootstrap
+aws configure set region us-east-2 --profile cafedolbeau-bootstrap
+export AWS_PROFILE=cafedolbeau-bootstrap
+aws sts get-caller-identity
+export CAFE_ACCOUNT_ID=$(aws sts get-caller-identity --query Account --output text)
+```
+
+Contrôler le compte et le rôle retournés. Garder les identifiants temporaires
+privés. Si le D4 existe, passer directement à la
+[mise à jour de son rôle](#mettre-à-jour-le-rôle-du-d4).
+
+### Créer le rôle et le bucket pour une installation neuve
+
+Créer l’environnement `production` dans *Settings → Environments* et
+autoriser `main`. Le [module d’amorçage](../infra/bootstrap/main.tf) attend
+un sujet OIDC de la forme
+`repo:PROPRIETAIRE@OWNER_ID/DEPOT@REPO_ID:environment:production`.
+Sur le **nouveau dépôt uniquement**, configurer puis vérifier le sujet.
+
+```bash
+gh api --method PUT "repos/$CAFE_REPO/actions/oidc/customization/sub" \
+  -H 'X-GitHub-Api-Version: 2026-03-10' \
+  --input - <<'JSON'
+{"use_default":false,"include_claim_keys":["repo","context"],"use_immutable_subject":true}
+JSON
+gh api "repos/$CAFE_REPO/actions/oidc/customization/sub"
+```
+
+Vérifier que `use_default` vaut `false` et que `repo` et `context` sont
+présents. Si la personnalisation est refusée, vérifier les droits du compte
+sans élargir la relation de confiance IAM.
+
+Choisir un nom de bucket unique et le conserver pour toutes les reprises.
+La commande suivante est réservée au premier amorçage.
+
+```bash
+export CAFE_STATE_BUCKET="cafedolbeau-state-${CAFE_ACCOUNT_ID}-$(python3 -c 'import secrets; print(secrets.token_hex(4))')"
+printf '%s\n' "$CAFE_STATE_BUCKET"
+python3 infra/scripts/bootstrap.py \
+  --state-bucket "$CAFE_STATE_BUCKET" \
+  --region us-east-2 \
+  --repository "$CAFE_REPO" \
+  --owner-id "$CAFE_OWNER_ID" \
+  --repository-id "$CAFE_REPO_ID"
+```
+
+Le [script d’amorçage](../infra/scripts/bootstrap.py) crée ou configure le
+bucket privé, chiffré et versionné. Il initialise `bootstrap/terraform.tfstate`
+et appelle `terraform apply` en mode interactif. Ce premier parcours ne
+sauvegarde pas le plan et ne lance pas automatiquement Access Analyzer.
+Vérifier le compte, le sujet OIDC, les politiques et les créations proposées
+avant de saisir `yes`. Arrêter si les permissions ne peuvent pas être validées.
+Récupérer ensuite l’ARN du rôle avec
+`terraform -chdir=infra/bootstrap output -raw github_role_arn`, puis passer à
+la [configuration de production](#configurer-la-production).
+
+### Mettre à jour le rôle du D4
+
+Pour une migration du D4, réutiliser les [identifiants du dépôt et le profil AWS](#dépôt-et-identité-aws)
+ainsi que le bucket existant. Vérifier que les permissions couvrent ALB,
+ACM, RDS et Access Analyzer. Si le rôle doit évoluer, préparer le plan en
+conservant la relation de confiance et le nom du rôle.
+
+```bash
+export CAFE_STATE_BUCKET='NOM_DU_BUCKET_D4_EXISTANT'
+python3 infra/scripts/bootstrap.py \
+  --state-bucket "$CAFE_STATE_BUCKET" --region us-east-2 \
+  --repository "$CAFE_REPO" --owner-id "$CAFE_OWNER_ID" \
+  --repository-id "$CAFE_REPO_ID" --plan-existing
+```
+
+Le script vérifie le compte et l’état existant. Il sauvegarde une copie
+privée de l’état dans `.deploy/bootstrap-IDENTIFIANT/` et contrôle le plan
+avec [Access Analyzer](../infra/scripts/validate-policies.py). Il refuse
+les créations, suppressions et remplacements. Après validation du plan et
+des permissions, l’opérateur autorisé applique le fichier indiqué par le
+script avec le même profil.
+
+```bash
+terraform -chdir=infra/bootstrap apply -input=false /CHEMIN/ABSOLU/DU/PLAN/bootstrap.tfplan
+```
+
+### Configurer la production
+
+Dans *Settings → Environments → production*, renseigner les variables
+suivantes. Le [workflow](../.github/workflows/deploy.yml) utilise ce seul
+environnement pour calculer et appliquer les plans.
+
+| Variable | Valeur |
+| --- | --- |
+| `AWS_REGION` | `us-east-2` |
+| `AWS_ROLE_ARN` | ARN du rôle GitHub obtenu à l’amorçage |
+| `TF_STATE_BUCKET` | Nom du bucket privé sans le préfixe `s3://` |
+| `PUBLIC_DOMAIN` | Nom DNS du site, par exemple `cafe.example.com`, sans protocole ni chemin |
+| `SSH_ALLOWED_CIDRS` | Liste JSON des IPv4 autorisées en `/32`, par exemple `["203.0.113.10/32"]` |
+| `SSH_PUBLIC_KEY` ou `SSH_PUBLIC_KEYS` | Une clé publique sur une ligne ou un tableau JSON de clés publiques. Terraform les exige aussi en mode `fresh`, même si SSH reste fermé. |
+| `RDS_ENGINE_VERSION` | Version mineure PostgreSQL 17 disponible dans la région pour `db.t3.micro`. Si elle manque, le lanceur demande la version vérifiée et l’enregistre. |
+| `RDS_PASSWORD_VERSION` | `1` au départ. Incrémenter uniquement lors d’une rotation coordonnée. |
+| `ACM_READY` | `false` avant émission du certificat. Le lanceur passe la valeur à `true` après confirmation. |
+
+Pour un nouveau projet sans clé, utiliser `ssh-keygen -t ed25519` sur le
+poste de travail et choisir un nom de fichier inédit. Copier uniquement le
+contenu du fichier public `.pub` dans la variable GitHub. Pour le D4, garder
+les clés et les adresses autorisées existantes.
+
+Enregistrer séparément deux **secrets** dans ce même environnement.
+`SECRET_KEY` exige au moins 32 caractères. `POSTGRES_PASSWORD` exige 32 à
+128 caractères parmi les lettres ASCII, les chiffres et `_+=.!-`. Pour une
+installation neuve, générer ces valeurs dans un gestionnaire de mots de passe.
+Pour un transfert, conserver les valeurs du D4. Si elles sont incompatibles,
+faire valider une rotation avant la bascule. Conserver les mêmes secrets
+entre la revue d’un plan et son application.
+
+### Démarrer le runner
+
+Dans *Settings → Actions → Runners → New self-hosted runner*, choisir Linux
+x64. Sur la machine du runner, utiliser un compte ordinaire et un répertoire
+distinct du dépôt. Suivre les commandes **Download** et **Configure** affichées
+par GitHub, vérifier l’empreinte SHA-256 de l’archive et garder le jeton
+d’enregistrement privé. Conserver les étiquettes `self-hosted`, `linux` et `x64`.
+
+Dans ce terminal seulement, retirer les identifiants d’amorçage pour que le
+workflow utilise son rôle OIDC, puis démarrer le runner depuis son répertoire.
+
+```bash
+unset AWS_PROFILE AWS_DEFAULT_PROFILE AWS_ACCESS_KEY_ID AWS_SECRET_ACCESS_KEY AWS_SESSION_TOKEN AWS_SECURITY_TOKEN AWS_CONFIG_FILE AWS_SHARED_CREDENTIALS_FILE
+./run.sh
+```
+
+Vérifier le statut **Idle** dans GitHub. Garder ce terminal ouvert et revenir
+au poste de travail pour lancer le déploiement.
+
+## Fonctionnement du pipeline
+
+### Revue du plan
+
+Avant chaque nouveau parcours, relire le diff, lancer les [tests](../README.md#tests)
+et publier la version retenue sur `main`. Le [lanceur](../infra/scripts/deployer.py)
+vérifie que le workflow local correspond à celui de `main`. Il utilise le dépôt
+sélectionné par GitHub CLI et fixe la version distante par son SHA. Utiliser
+`--repo PROPRIETAIRE/DEPOT` ou `--ref TAG_OU_SHA` pour préciser ces valeurs
+au début d’un parcours. Le lanceur ne publie aucune modification locale.
+
+1. Pour chaque phase, GitHub Actions calcule un plan avec `apply=false`.
+   Les [précontrôles](../infra/scripts/preflight-d5.py) vérifient notamment
+   l’état de départ et la disponibilité des types d’instances. Le
+   [contrôle du plan](../infra/scripts/check-plan.py) protège les EC2, EBS
+   et RDS. Access Analyzer contrôle les politiques. Toute erreur bloque la suite.
+2. Le lanceur télécharge le paquet `plan-d5` contenant `d5.tfplan`, `plan.txt`
+   et `review.json`. Lire le plan complet, vérifier le SHA, le mode et les
+   ressources touchées. **Entrée confirme la vérification affichée.**
+   Répondre `non` ou `n` pour s’arrêter en conservant le suivi. Les mots
+   indiqués aux différentes étapes restent acceptés ([ADR-0025](adr/0025-CONFIRMATIONS_DEPLOIEMENT.md)).
+3. Après confirmation, une seconde exécution applique le plan sauvegardé.
+   Le [contrôle de la revue](../infra/scripts/check-review-gate.py) vérifie
+   l’origine, l’ID du plan, l’empreinte, le SHA, les options et la configuration.
+   Le paquet expire après un jour. Si le plan a expiré ou si l’état a changé,
+   faire calculer et relire un nouveau plan avant de poursuivre.
+
+### Configuration et migrations communes
+
+Pour chaque phase qui déploie l’application, le workflow construit une fois
+les images Django et Nginx pour les deux machines. Il [prépare le paquet commun](../infra/scripts/prepare-d5.py)
+avec le certificat RDS et `runtime.conf`. Les EC2 le reçoivent via S3 privé
+et chiffré, puis vérifient les empreintes et les identifiants des images.
+Le paquet S3 expire après un jour. Les copies locales restent dans un dossier
+réservé à root (0700), avec `runtime.conf` en 0600. Terraform reçoit le mot
+de passe RDS par une variable éphémère et le champ en écriture seule
+`password_wo`. Garder les fichiers privés hors des journaux et de Git.
+
+Selon l’[ADR-0031](adr/0031-CONFIGURATION_COMMUNE.md), les deux instances
+utilisent la même clé Django et les sessions enregistrées dans RDS. L’affinité
+de session de l’ALB est désactivée. Chaque instance collecte les fichiers
+statiques de sa version. Nginx transmet les sondes au domaine autorisé.
+La [sonde Django](../src/CafeDolbeau/views/views_sante.py) exécute `SELECT 1`
+et renvoie 503 si PostgreSQL est indisponible.
+
+Le [coordinateur](../infra/scripts/deploy-d5.py) lance
+[`migrate_deployment --release SHA`](../src/CafeDolbeau/management/commands/migrate_deployment.py)
+sur EC2 1 avant d’activer les conteneurs. Un verrou PostgreSQL non bloquant
+refuse une deuxième migration simultanée. Seul un succès inscrit le SHA
+sous `d5_deployment` dans `django_migrations`. Une reprise du même SHA
+ignore les migrations déjà réussies. Les serveurs web ne les lancent jamais
+au démarrage ([ADR-0030](adr/0030-MIGRATIONS_UNIQUES.md)).
+
 ## Refaire le déploiement à partir de zéro
 
-Les commandes se lancent en Bash depuis la racine du dépôt. Le
-[mode d’emploi détaillé](deploiement-D5.md#préparer-une-première-installation)
-donne les commandes de préparation par système et les procédures de reprise.
+Une fois les [accès préparés](#préparer-les-accès), exécuter **une seule**
+des deux commandes ci-dessous. Si le D4 existe, attendre l’annonce de sa
+correction et vérifier les [conditions du transfert](#transférer-les-données-du-d4)
+avant de commencer. Le lanceur guide ensuite chaque phase.
 
-1. Préparer le dépôt GitHub, la zone DNS Cloudflare, le compte AWS et un
-   runner Linux x64 avec Docker, Compose et Buildx. Installer Git, Python
-   3.12, GitHub CLI, AWS CLI v2 et Terraform 1.11.4. Sélectionner le bon
-   dépôt avec `gh repo set-default PROPRIETAIRE/DEPOT`. Publier la version
-   revue du code et du workflow sur `main` avant de lancer le déploiement.
-2. [Amorcer la fédération OIDC, le bucket privé et le rôle GitHub](deploiement-D4.md#5-amorcer-aws-et-la-fédération-github)
-   avec les identifiants du dépôt concerné et un nom de bucket unique.
-   Pour le premier amorçage, lire les [limites de la validation des politiques](deploiement-D5.md#préparer-les-accès-et-la-revue)
-   avant de confirmer le plan interactif. Utiliser un état
-   applicatif vide pour une installation neuve. Ne jamais vider un état existant.
-3. [Configurer l’environnement GitHub `production`](deploiement-D5.md#préparer-les-accès-et-la-revue)
-   avec `AWS_REGION`, `AWS_ROLE_ARN`, `TF_STATE_BUCKET`, `PUBLIC_DOMAIN`,
-   `SSH_ALLOWED_CIDRS`, `SSH_PUBLIC_KEY` ou `SSH_PUBLIC_KEYS`,
-   `RDS_ENGINE_VERSION`, `RDS_PASSWORD_VERSION` et `ACM_READY=false`.
-   Choisir une version mineure de PostgreSQL 17 disponible. Fournir
-   `SECRET_KEY` et `POSTGRES_PASSWORD` comme secrets. La clé Django exige
-   au moins 32 caractères. Le mot de passe exige 32 à 128 caractères parmi
-   les lettres ASCII, chiffres et `_+=.!-`. Vérifier le runner et les tests.
-4. Lancer `python3 infra/scripts/deployer.py --mode fresh`.
-   Lire chaque plan avant de confirmer par Entrée. Saisir `non` en cas de
-   doute. Le lanceur fixe le SHA et demande l’application du plan contrôlé.
-   La [préparation](deploiement-D5.md#installation-neuve-sans-d4) crée le
-   réseau, les deux EC2, l’ALB, le certificat et RDS.
-5. Ajouter les CNAME de validation ACM en mode DNS seulement. Attendre
-   `ISSUED` et confirmer la suite. Le lanceur passe `ACM_READY` à `true`
-   et prépare le listener HTTPS. Confirmer l’initialisation uniquement
-   sur la base neuve. Après contrôle de son état vide, le coordinateur lance
-   les migrations et démarre les deux cibles en maintenance.
-6. Faire pointer le CNAME du site vers l’ALB en activant le proxy Cloudflare,
-   le mode *Full (strict)* et les exclusions de cache des pages dynamiques et
-   de `/healthz`. Contrôler le certificat, les deux cibles saines, la réponse
-   200, `Cache-Control: no-store`, `X-Cafe-Release` au SHA attendu et
-   `X-Cafe-Maintenance: 1`. Confirmer la réouverture sur ce même SHA.
-   Vérifier la disparition de la maintenance, la connexion et les statiques.
-   L’installation neuve ne crée ni données de démo ni comptes de correction.
-7. Ouvrir une session SSM et suivre la [création interactive du premier
-   administrateur](deploiement-D5.md#installation-neuve-sans-d4). Désigner
-   le propriétaire, créer les comptes du personnel et vérifier les affectations
-   avant de tester une opération de caisse.
+| Situation | Commande depuis la racine | Phases du workflow |
+| --- | --- | --- |
+| Aucun D4, état applicatif vide | `python3 infra/scripts/deployer.py --mode fresh` | `fresh_prepare` → `fresh` → `rolling` |
+| D4 existant à transférer | `python3 infra/scripts/deployer.py --mode initial` | `prepare` → `cutover` → `rolling` |
 
-## Transférer les données du D4
+### Préparer le réseau et le certificat
 
-Le mode `fresh` ne démontre pas B4. Pour le D4 existant, attendre l’annonce
-de sa correction, conserver son état, ses secrets et ses volumes et suivre
-la [mise à jour du bootstrap](deploiement-D5.md#mettre-à-jour-le-bootstrap-d4-avant-le-premier-plan-d5).
-Lancer `python3 infra/scripts/deployer.py --mode initial`. La préparation
-garde le D4 en service jusqu’à la validation du certificat et des prérequis.
+1. Vérifier le [plan](#revue-du-plan). En mode `fresh_prepare`, Terraform
+   crée le réseau, les deux EC2, l’ALB, le certificat ACM et RDS. En mode
+   `prepare`, il conserve l’EC2, le disque, le sous-réseau et les accès du
+   D4 pendant la création des nouvelles ressources. Le site reste en service.
+2. À la pause du lanceur, ajouter les CNAME de validation ACM indiqués dans
+   le résumé Actions en mode **DNS only** dans Cloudflare. Garder ces
+   enregistrements pour le renouvellement. Conserver le routage actuel du site.
+3. Attendre l’état `ISSUED` avant de confirmer. Le lanceur enregistre
+   `ACM_READY=true` et relance la phase de préparation pour activer HTTPS
+   sur l’ALB. Revoir ce nouveau plan. Suivre ensuite la branche correspondant
+   au mode choisi.
 
-Lors de la [bascule](deploiement-D5.md#2-cutover--figer-transférer-et-vérifier),
-vérifier la cible vide puis figer les écritures. Conserver la sauvegarde, les
-comptages et la sortie de `balances` du D4. Restaurer dans RDS en transaction,
-comparer les tables et les soldes, puis vérifier à nouveau les soldes après
-migration. En cas d’écart, garder la maintenance et les deux copies. Après
-validation, suivre l’étape DNS et la réouverture décrites ci-dessus. Après la
-reprise des écritures, un retour vers le D4 exigerait de les retransférer.
+### Initialiser une base neuve
+
+**Mode `fresh` uniquement.** À la confirmation `INITIALISER`, le coordinateur
+vérifie l’absence de relations applicatives dans RDS, lance les migrations
+et démarre les deux cibles en maintenance. Cette [installation neuve](adr/0022-INSTALLATION_D5_NEUVE.md)
+ne charge aucune donnée de démonstration et ne constitue pas une preuve du
+transfert B4. Ne jamais vider une base ou un état pour rendre ce mode possible.
+Passer directement à [l’ouverture du site](#ouvrir-le-site).
+
+### Transférer les données du D4
+
+**Mode `initial` uniquement.** Avant de confirmer `BASCULER`, annoncer la
+maintenance, suspendre les tâches
+externes qui écrivent dans la base et relire la [procédure de reprise](#reprise-après-une-interruption).
+Vérifier la pile source `cafedolbeau_`, un seul conteneur `db` et un seul
+`app`, PostgreSQL 17, la base et le rôle `cafe_dolbeau` ainsi que la commande
+`balances`. En cas d’écart, faire valider l’adaptation avant de poursuivre.
+
+1. Le [script de transfert](../infra/scripts/cutover-d5.sh) vérifie que le
+   schéma `public` de RDS ne contient aucune table et que le client
+   PostgreSQL est disponible avant d’arrêter le site.
+   Il arrête le tunnel, Nginx et Django du D4 et laisse la base source ouverte
+   pour la sauvegarde.
+2. Il produit `source.dump`, les comptages des tables publiques et
+   `balances-before.csv` avec l’image du D4. Il restaure dans RDS avec
+   `pg_restore --single-transaction --exit-on-error --no-owner --no-acl`.
+3. Il compare `counts-before.txt` à `counts-after.txt` et
+   `balances-before.csv` à `balances-after.csv`. Tout écart bloque la suite.
+   Après succès, il arrête PostgreSQL du D4 en préservant son volume,
+   désactive le minuteur Certbot et écrit `cutover-verified.txt`.
+4. Terraform adapte la première EC2 sur place et retire les entrées publiques
+   et SSH du D4. Le coordinateur attend SSM et applique les migrations.
+   [La vérification après migration](../infra/scripts/deploy-d5.sh) compare
+   `balances-after-migrations.csv` au CSV initial. Elle enregistre aussi
+   `counts-after-migrations.txt` et `restore-time.txt` avant réouverture.
+
+Les preuves restent sur EC2 1 dans le dossier indiqué par le reçu, sous
+`/opt/cafedolbeau/d5/backups/`. Conserver les fichiers et la version de
+l’application pour le [test de restauration](#sauvegardes-et-restauration).
+Les CSV contiennent des données clients. Ne partager que les résultats
+anonymisés des comparaisons.
+
+### Ouvrir le site
+
+Les deux cibles doivent être saines et en maintenance. Les pages de caisse
+renvoient alors 503, tandis que `/healthz` et les statiques restent accessibles.
+
+À la pause DNS, faire pointer le CNAME public vers le nom DNS de l’ALB
+indiqué dans Actions. Activer le proxy Cloudflare et **Full (strict)**.
+Exclure `/healthz` et toutes les pages dynamiques et authentifiées du cache.
+
+Remplacer les deux exemples ci-dessous. Vérifier le certificat et la
+réponse HTTPS directement sur l’ALB, puis sur le domaine public. Le
+dernier appel doit rediriger HTTP vers HTTPS.
+
+```bash
+DOMAINE='cafe.example.com'
+DNS_ALB='DNS_ALB_DU_RESUME'
+curl --fail --include --connect-to "$DOMAINE:443:$DNS_ALB:443" "https://$DOMAINE/healthz"
+curl --fail --include "https://$DOMAINE/healthz"
+curl --head "http://$DNS_ALB/"
+```
+
+Exiger HTTP 200, `Cache-Control: no-store`, `X-Cafe-Release` égal au SHA
+attendu et `X-Cafe-Maintenance: 1` sur les deux réponses HTTPS. Confirmer
+`DNS-VERIFIE` puis `OUVRIR` seulement après ces contrôles.
+
+Le lanceur déclenche `rolling` avec `confirm_open=true` pour le même SHA.
+Il retire la maintenance [une instance à la fois](#mise-à-jour).
+Vérifier que `X-Cafe-Maintenance` vaut désormais `0`.
+
+**Première installation sans D4.** Créer le premier administrateur en session
+SSM sur une EC2 avec cette commande interactive. Saisir le mot de passe
+uniquement dans l’invite prévue.
+
+```bash
+sudo bash -c 'cd /opt/cafedolbeau/d5/current && docker compose --project-name cafedolbeau_d5 --env-file runtime.conf -f compose.yaml run --rm --no-deps tools python src/manage.py createsuperuser'
+```
+
+Désigner le propriétaire et configurer les succursales, les comptes du
+personnel et leurs affectations. Vérifier la connexion et une opération de
+caisse avant de donner accès aux utilisateurs.
 
 ## Mise à jour
 
-Après revue et tests, publier la nouvelle version sur `main`, puis lancer
-`python3 infra/scripts/deployer.py --mode rolling`. Relire le plan et le SHA
-affichés avant de confirmer. Le [workflow](../.github/workflows/deploy.yml)
-construit les images une seule fois et distribue le
-[même paquet](adr/0031-CONFIGURATION_COMMUNE.md) aux deux serveurs.
+Pour une V5 déjà en service, vérifier les deux cibles, le runner et la
+[configuration de production](#configurer-la-production). Le schéma doit
+rester compatible avec l’ancienne version pendant la transition. Une migration
+incompatible exige une maintenance planifiée. Après revue et publication du
+code, lancer la commande suivante, puis [examiner le plan](#revue-du-plan).
 
-Sur EC2 1, [`migrate_deployment`](adr/0030-MIGRATIONS_UNIQUES.md) prend un
-verrou PostgreSQL et inscrit le SHA après succès. Les conteneurs web ne
-relancent pas les migrations. Garder le schéma compatible avec les deux
-versions pendant la transition.
+```bash
+python3 infra/scripts/deployer.py --mode rolling
+```
 
-Le [coordinateur](../infra/scripts/deploy-d5.py) vérifie la santé de l’autre
-cible, retire la première, attend la fin des requêtes, active la nouvelle
-version et collecte les statiques. Il vérifie la santé locale, réinscrit la
-cible et attend la confirmation de l’ALB avant de traiter la seconde.
-[Cette séquence](adr/0032-MISE_A_JOUR_SUCCESSIVE.md) s’arrête en cas d’échec.
-Vérifier les SHA, les deux cibles et le domaine après la mise à jour. Pour
-reprendre le suivi, relancer `python3 infra/scripts/deployer.py` sans options.
-En cas d’échec, suivre la [procédure de récupération](deploiement-D5.md#migrations-sessions-et-récupération)
-avant de demander une nouvelle application.
+Le précontrôle exige deux cibles saines et un domaine public qui répond sur
+`/healthz` avec un en-tête de version. Après la préparation du paquet et les
+[migrations communes](#configuration-et-migrations-communes), le coordinateur
+suit l’[ADR-0032](adr/0032-MISE_A_JOUR_SUCCESSIVE.md).
+
+1. Vérifier que l’autre cible est saine, désinscrire la première et attendre
+   la fin des requêtes en cours.
+2. Arrêter les anciens conteneurs, collecter les statiques, démarrer Django
+   puis Nginx et vérifier la santé locale.
+3. Réinscrire la cible et attendre que l’ALB la déclare saine avant de traiter
+   la seconde. Une erreur interrompt la séquence.
+4. Contrôler les deux cibles et la [version servie par l’ALB et le domaine](../infra/scripts/verify-d5.py).
+   Vérifier la continuité de la session et l’affichage des statiques.
+
+## Reprise après une interruption
+
+Conserver les identifiants Actions et SSM, l’état Terraform et
+`.deploy/parcours-d5.json`. Relever la dernière étape réussie et le SHA.
+Une erreur d’ouverture peut survenir après un transfert réussi. En cas
+de doute, vérifier l’historique dans Actions avant toute relance.
+
+### Suivi et plans
+
+| Situation constatée | Action |
+| --- | --- |
+| Suivi en cours ou réponse `non` avant application | Relancer `python3 infra/scripts/deployer.py` sans options pour reprendre l’étape enregistrée. Après un parcours terminé, cette commande peut lancer une nouvelle mise à jour. |
+| Demande envoyée, ID inconnu (`dispatching`) | Retrouver l’exécution avec `gh run list` et vérifier le dépôt, le titre, le SHA et le type de tâche. Après identification certaine, renseigner son ID dans `run`, retirer `dispatching` et conserver `run_kind`, `plan_run` et `approved_digest`. Un suivi ancien sans `run_kind` exige une vérification manuelle. |
+| Plan échoué sans approbation ni application | Une fois la cause corrigée, utiliser `python3 infra/scripts/deployer.py --retry-plan`. Seul `plan` doit avoir échoué, avec `approved` et `apply` ignorés. |
+| Application Terraform échouée à la première préparation | Vérifier les ressources déjà créées et l’état conservé. Après correction, utiliser `python3 infra/scripts/deployer.py --replan-prepare` uniquement à l’étape `prepare` du parcours `initial` ou `fresh`. Ne pas réutiliser le plan précédent. |
+
+Les deux options de reprise d’un échec vérifient l’exécution distante,
+archivent le suivi et demandent une nouvelle revue. Elles conservent le SHA
+initial par défaut. Ajouter `--ref main` uniquement si la correction a été
+relue et publiée sur cette branche.
+
+- **Accès AWS refusé.** Un `AccessDenied` sur RDS ou ALB peut indiquer que le
+  [rôle du D4](#mettre-à-jour-le-rôle-du-d4) n’a pas été mis à jour. Pour
+  `FreeTierRestrictionError`, vérifier le type, les crédits et la rétention
+  autorisée. Garder les sauvegardes actives.
+- **HTTP 403 sur `/healthz`.** Rechercher l’événement Cloudflare à l’aide de
+  l’heure et du Ray ID, pour le client `CafeDolbeau-Deployment/1.0`. Vérifier
+  la règle en cause et refaire le contrôle public. Le refus bloque l’ouverture,
+  même si l’ALB répond directement.
+
+### Récupération après application
+
+- **Avant le reçu de transfert**, conserver la source et la sauvegarde.
+  Pour une cible non vide, faire valider sa récupération ou l’utilisation
+  d’une nouvelle cible vide. Ne jamais purger la base. Un redémarrage du D4
+  exige d’avoir confirmé qu’aucune nouvelle écriture utilisateur n’a eu lieu
+  sur RDS.
+- **Après `cutover-verified.txt` et avant `rolling`**, conserver les répertoires
+  de la version sur les deux EC2. Dans le workflow *Déployer sur EC2* sur
+  `main`, demander un plan `cutover` avec le SHA original dans `ref`,
+  `apply=false` et `resume_release` égal à l’identifiant `SHA-run-tentative`
+  du transfert. Après revue, reprendre les mêmes entrées avec `apply=true`,
+  `plan_run_id` et `approved_digest` du paquet approuvé. Cette reprise vérifie
+  le reçu et réutilise les fichiers locaux sans réimporter les données.
+- **Après une initialisation neuve interrompue**, vérifier les tables,
+  migrations, cibles et mode de maintenance. Une seconde initialisation sur
+  une base déjà peuplée sera refusée.
+- **Pendant une mise à jour**, préserver la cible saine. Pour récupérer
+  l’autre, vérifier la compatibilité du schéma et le SHA de la version
+  précédente. Après validation, retirer et drainer uniquement cette cible,
+  exécuter `bash deploy-d5.sh activate` dans `/opt/cafedolbeau/d5/previous`,
+  puis la réinscrire et attendre sa santé. Vérifier les deux versions avant
+  de poursuivre. Ne pas inverser automatiquement les migrations.
+- **Après reprise des écritures**, tout retour au D4 exige de retransférer
+  les nouvelles données. Un changement DNS seul ferait perdre ces opérations.
+
+## Sauvegardes et restauration
+
+La [rétention d’un jour](adr/0024-RETENTION_RDS_D5.md) remplace les sept jours
+initialement envisagés. La fenêtre de sauvegarde est de 07 h à 07 h 30 UTC.
+Contrôler `BackupRetentionPeriod=1`, `PubliclyAccessible=false`,
+`StorageEncrypted=true`, la protection contre la suppression et la présence
+des sauvegardes.
+
+### Restaurer dans une instance privée
+
+Après un transfert du D4, reprendre l’instant de `restore-time.txt` enregistré
+après migration, avant réouverture. Attendre que `LatestRestorableTime`
+couvre cet instant et agir avant expiration de la rétention. Une installation
+`fresh` ne génère pas ce reçu. Dans ce cas, prévoir un instant de référence
+avec des comptages et soldes relevés durant une pause des écritures.
+
+Depuis le poste autorisé, vérifier le compte, la région, l’identifiant source
+et le groupe de sécurité RDS. Remplacer l’instant et le groupe ci-dessous,
+puis réserver un identifiant distinct et disponible pour la copie.
+
+```bash
+aws rds restore-db-instance-to-point-in-time \
+  --source-db-instance-identifier cafedolbeau-production \
+  --target-db-instance-identifier cafedolbeau-restore-preuve \
+  --restore-time 'INSTANT_UTC_VERIFIE' \
+  --db-instance-class db.t3.micro \
+  --db-subnet-group-name cafedolbeau \
+  --vpc-security-group-ids sg-GROUPE_RDS \
+  --no-publicly-accessible --no-multi-az --deletion-protection
+aws rds wait db-instance-available --db-instance-identifier cafedolbeau-restore-preuve
+```
+
+### Comparer les données
+
+Contrôler l’adresse, le réseau privé et le chiffrement de la copie. Sur
+EC2 1 via SSM, ouvrir le répertoire de la version de référence. Remplacer
+`ENDPOINT_RESTAURE` par le nom DNS de la copie et `/CHEMIN_PREUVES` par
+le dossier privé des fichiers de référence. Vérifier que les fichiers
+de sortie sont nouveaux. Utiliser uniquement les clients ponctuels
+ci-dessous, sans migration ni changement des conteneurs actifs.
+
+```bash
+set -e
+set -C
+umask 077
+docker compose --project-name cafedolbeau_d5 --env-file runtime.conf -f compose.yaml \
+  run --rm --no-deps -T -e POSTGRES_HOST=ENDPOINT_RESTAURE tools \
+  python src/manage.py balances > /CHEMIN_PREUVES/balances-restaures.csv
+docker compose --project-name cafedolbeau_d5 --env-file runtime.conf -f compose.yaml \
+  run --rm --no-deps -T -e PGHOST=ENDPOINT_RESTAURE dbtools \
+  psql -XAt -v ON_ERROR_STOP=1 -f /scripts/evidence-counts.psql > /CHEMIN_PREUVES/counts-restaures.txt
+cmp /CHEMIN_PREUVES/balances-after-migrations.csv /CHEMIN_PREUVES/balances-restaures.csv
+cmp /CHEMIN_PREUVES/counts-after-migrations.txt /CHEMIN_PREUVES/counts-restaures.txt
+```
+
+Les deux commandes `cmp` doivent retourner zéro. En cas d’écart, conserver les preuves
+et vérifier l’instant choisi. Comparer à la référence de cet instant, même
+si la production a continué à évoluer. Consigner l’instant, la durée et les
+résultats. Dès la vérification terminée, faire valider l’identifiant de la
+copie, la conservation des preuves et la procédure de sauvegarde et de
+restauration, puis supprimer uniquement la copie temporaire pour arrêter
+les frais. Le pipeline ne la supprime pas automatiquement.
 
 ## Vérification
 
 ### Contrôles locaux du 19 décembre 2026
 
 Les [commandes de test](../README.md#tests) ont donné les résultats suivants
-sur le dépôt de travail. Ils complètent le [journal technique du 18 décembre](validation-D5.md).
+sur le dépôt de travail.
 
 | Contrôle | Résultat local |
 | --- | --- |
@@ -164,6 +579,28 @@ passé les contrôles de syntaxe. Le contrôle ciblé des noms de fichiers et
 des formats de clés connus n’a relevé aucun secret manifeste dans les
 fichiers suivis. Cette recherche ne garantit pas l’absence de tout secret.
 
+### Exécutions GitHub Actions du 18 décembre 2026
+
+Les journaux du runner de l’équipe permettent de situer les étapes atteintes
+avant chaque arrêt. Le [journal de l’équipe](../AI-USAGE.md#incidents-observés-et-corrections)
+explique les corrections apportées après ces essais.
+
+| Exécution | Étape | Résultat observé |
+| --- | --- | --- |
+| [50398458736](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50398458736) | Précontrôles | 371 tests Django, 11 tests JavaScript, contrôle Nginx D5, `terraform validate` et 9 tests Terraform réussis. L’appel `rds describe-db-engine-versions` a échoué avant le calcul du plan. |
+| [50403555572](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50403555572) | Préparation | Seconde EC2, certificat ACM et ressources réseau créés. Échec de la création de l’ALB et de la base RDS. |
+| [50405860549](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50405860549) | Reprise de la préparation | ALB créé. RDS a de nouveau refusé les sept jours de rétention (`FreeTierRestrictionError`). |
+| [50410911029](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50410911029) | HTTPS | Mise en place de HTTPS avant le plan de bascule. |
+| [50411058554](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50411058554) | Plan de bascule | Échec du test Terraform `ubuntu_small_encrypted_disk`. Aucun transfert lancé pendant cette exécution. |
+| [50414203321](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50414203321) | Contrôle public en phase `rolling` | 10 tests Terraform réussis, puis réponse HTTP 403 sur `/healthz`. La réouverture est restée bloquée. |
+
+La connexion à AWS Sign-In a échoué lors de la validation de la politique
+IAM modifiée. Avant de l’appliquer, [recalculer le plan du rôle](#mettre-à-jour-le-rôle-du-d4)
+depuis un poste authentifié, vérifier le résultat d’Access Analyzer et relire
+le plan. Après la correction du client HTTP, seules les
+[réponses simulées](../infra/tests/test_public_health.py) ont été vérifiées.
+Le résultat du contrôle public reste à confirmer.
+
 ### Preuves par exigence
 
 Les éléments de la dernière colonne restent à confirmer sur le déploiement
@@ -178,16 +615,11 @@ réel. Les tests locaux ne permettent pas d’attester la disponibilité publiqu
 | B5 | [Tests du réseau](../infra/app/tests/infrastructure.tftest.hcl) | Entrées 80/443 vers ALB, 8080 depuis ALB, 5432 depuis EC2, SSH fermé |
 | B6 | [Session réutilisée par un autre processus](../src/CafeDolbeau/test/test_d5_deployment.py), [collecte locale](../infra/scripts/deploy-d5.sh) | Même session et mêmes statiques sur les deux cibles |
 | B7 | [Verrou, marqueur du SHA et reprise](../src/CafeDolbeau/test/test_d5_deployment.py) | Une migration centralisée pour la version déployée |
-| B8 | [Rétention d’un jour](adr/0024-RETENTION_RDS_D5.md) et [contrôle du plan](../infra/tests/test_d5.py) | Restauration réelle dans une nouvelle base privée, soldes et comptages comparés |
+| B8 | [Rétention d’un jour](adr/0024-RETENTION_RDS_D5.md) et [contrôle du plan](../infra/tests/test_d5.py) | [Restauration dans une base privée distincte](#sauvegardes-et-restauration), soldes et comptages comparés |
 | B9 | [Configuration commune](../infra/scripts/prepare-d5.py), [tests de non-divulgation](../infra/tests/test_d5.py) | Contrôler séparément l’accès aux secrets, aux journaux et aux artefacts privés |
 | B10 | Scénario de démonstration ci-dessous | Lien vers la vidéo de l’équipe |
 
-Pour B8, suivre la [restauration à un instant donné](deploiement-D5.md#sauvegardes-et-restauration).
-Contrôler la fenêtre de rétention d’un jour et `LatestRestorableTime` avant
-expiration. Utiliser l’instant enregistré après migration, avant réouverture.
-Conserver le résultat anonymisé des comparaisons. Dès la vérification terminée,
-faire valider l’identifiant de la seule copie temporaire et sa suppression.
-Ne publier ni exports de clients, ni mots de passe, ni sauvegardes.
+### Scénario vidéo
 
 Pour la vidéo, montrer la création d’une promotion locale et d’une récurrence
 réseau, le choix en cas de chevauchement, l’achat et les crédits, l’arrêt,

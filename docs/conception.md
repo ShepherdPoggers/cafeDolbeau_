@@ -125,7 +125,7 @@ l'architecture selon l'[ADR-0022](adr/0022-INSTALLATION_D5_NEUVE.md).
 ### Déploiement AWS avec Cloudflare Tunnel et Nginx HTTPS
 
 Cette section conserve l'architecture D4. Le déploiement cible D5 est décrit
-dans la section précédente et dans le [guide D5](deploiement-D5.md).
+dans la section précédente et dans le [guide V5](deploiement.md).
 
 Le déploiement AWS est défini dans
 [docker/compose.prod.yaml](../docker/compose.prod.yaml). Une seule instance EC2
@@ -218,9 +218,10 @@ son renouvellement deux fois par jour. Les deux écoutes HTTPS de nginx utilisen
 la même paire certificat/clé montée en lecture seule et rechargée après
 renouvellement. Un accès HTTPS par IP affiche un avertissement avant la redirection,
 car le certificat couvre le domaine et non l’IP. Les redirections publiques ne
-fournissent pas d’accès de secours si Cloudflare est indisponible. Les détails DNS,
-TLS et de redirection figurent dans le
-[guide du D4](deploiement-D4.md#42-redirections-des-accès-publics-ec2-vers-le-tunnel).
+fournissent pas d’accès de secours si Cloudflare est indisponible.
+L’[ADR-0017](adr/0017-CLOUDFLARE.md) explique le choix du tunnel au D4.
+Le [transfert vers la V5](deploiement.md#transférer-les-données-du-d4)
+retire ce tunnel et confie la terminaison HTTPS dans AWS à l’ALB.
 
 Lors du déploiement, `secrets` prépare les secrets, puis PostgreSQL démarre. Le
 service `init` applique les migrations et collecte les fichiers statiques avant le

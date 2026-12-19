@@ -126,7 +126,7 @@ def watch_stage(state):
     print(f'Plan et approbation : https://github.com/{state["repository"]}/actions/runs/{run_id}', flush=True)
     if suivi.main([str(run_id)]):
         raise SystemExit('Pipeline en échec : parcours interrompu. Le même ID sera suivi à la reprise. '
-                         'Consulter docs/deploiement-D5.md avant toute nouvelle tentative de bascule.')
+                         'Consulter docs/deploiement.md avant toute nouvelle tentative de bascule.')
 
 
 def approve_plan(state, mode, opening):
@@ -346,6 +346,6 @@ if __name__ == '__main__':
     try:
         raise SystemExit(main())
     except (OSError, ValueError, subprocess.CalledProcessError) as error:
-        raise SystemExit(f'Déploiement interrompu : {error}. Consulter docs/deploiement-D5.md.') from None
+        raise SystemExit(f'Déploiement interrompu : {error}. Consulter docs/deploiement.md.') from None
     except (KeyboardInterrupt, EOFError):
         raise SystemExit('Suivi interrompu. Relancer la même commande; le pipeline déjà lancé peut continuer.') from None
