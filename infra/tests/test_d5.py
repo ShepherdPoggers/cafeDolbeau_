@@ -191,6 +191,8 @@ class HTTPSVerificationTests(unittest.TestCase):
                     with self.assertRaises(RuntimeError):
                         verifier.check('cafe.example.com', 'a' * 40, '0')
                 connection.close.assert_called_once()
+                self.assertEqual(connection.request.call_args.kwargs['headers']['User-Agent'],
+                                 'CafeDolbeau-Deployment/1.0')
 
 
 if __name__ == '__main__':

@@ -221,7 +221,28 @@ avec revue humaine; le script ne réimporte pas automatiquement une base.
 
 ### Plan en échec avant toute application
 
-Si les contrôles du job `plan` échouent, le transfert D4 n'a pas commencé.
+Si `rolling` s'arrête sur `HTTP 403` lors du contrôle public `/healthz`,
+consulter les événements de sécurité Cloudflare avec l'heure et le Ray ID.
+L'événement du 18 décembre à 18:58:41 EST (Ray `a6c21df5b9e6dd26`) confirme
+un blocage **Browser Integrity Check** du client `Python-urllib/3.12` lors
+de `50414203321`. Les contrôles du déploiement s'identifient désormais comme
+`CafeDolbeau-Deployment/1.0`, avec `Accept: application/json`, conformément
+à la [recommandation Cloudflare](https://developers.cloudflare.com/waf/tools/browser-integrity-check/).
+Le contrôle reste effectué via le domaine public; un 403 n'autorise jamais
+la réouverture et aucun contrôle n'est remplacé par un accès direct à l'ALB.
+En cas d'erreur, seul le statut, un Ray ID au format attendu et l'indication
+éventuelle d'un défi sont ajoutés au diagnostic, sans corps ni cookies.
+
+Après revue et publication de cette correction, reprendre le plan avec la
+commande ci-dessous. L'acceptation de ce client reste à vérifier dans AWS/Cloudflare.
+Si BIC le bloque toujours, examiner l'événement avant tout changement de règle.
+Une exception BIC peut être limitée à l'hôte du site, la méthode GET et
+`/healthz` : une règle personnalisée `Skip` sélectionnant uniquement
+**Browser Integrity Check**, selon la documentation Cloudflare. Conserver
+les autres protections et documenter tout changement réellement effectué.
+
+Un job `plan` échoué ne lance ni transfert ni application. Une bascule peut
+cependant avoir réussi à une étape précédente, comme avant l'ouverture.
 L'exécution `50411058554`, par exemple, échoue dans un test Terraform D4 qui
 héritait de `TF_VAR_deployment_phase=cutover` : il exigeait une t3.small et les
 ports D4 alors que le scénario était devenu D5. Les variables des tests

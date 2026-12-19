@@ -1,5 +1,30 @@
 # Validation du code D5 §4 — 18 décembre 2026
 
+## Complément — client HTTP du déploiement et refus BIC
+
+Le [plan 50414203321](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50414203321)
+réussit les dix tests Terraform puis échoue sur HTTP 403 lors du contrôle public
+en `rolling`. L'événement Cloudflare transmis par l'équipe identifie Browser
+Integrity Check et `Python-urllib/3.12` (Ray `a6c21df5b9e6dd26`, 18:58:41 EST).
+La correction identifie explicitement le client dans les deux vérifications
+HTTP et fournit un diagnostic masqué sans accepter un refus comme un succès.
+
+- `python3 -m unittest discover -s infra/tests -v` : **145 tests**, 143 réussis,
+  2 intégrations Docker ignorées. Les cinq nouveaux tests vérifient l'identité
+  du client, le refus des statuts non 200 et des réponses sans version, le Ray
+  ID et le défi diagnostiqués sans fuite de corps/cookie, les erreurs réseau
+  masquées et les autres erreurs HTTP sans attribution abusive à Cloudflare.
+  Le test de vérification finale contrôle aussi le même User-Agent.
+- `python3 -m unittest discover -s scripts/tests -p test_protections.py -v` :
+  **20 tests réussis**; vérificateur des fichiers protégés et contrôles des
+  diffs réussis après mise à jour documentaire. Aucun contrôle Terraform ou applicatif
+  relancé : seules les vérifications HTTP du déploiement ont changé.
+
+Les échanges HTTP des tests sont simulés. Aucun résultat de contrôle public
+réussi après correction n'est encore attesté. Aucun changement de règle
+Cloudflare effectué, aucune application ou réouverture déclenchée par l'agent.
+Revue humaine, publication et reprise par `--retry-plan --ref main` nécessaires.
+
 ## Complément — phase des tests Terraform et reprise d'un plan échoué
 
 Le journal du job `155537316929`, [plan 50411058554](https://github.com/ShepherdPoggers/cafeDolbeau_/actions/runs/50411058554),

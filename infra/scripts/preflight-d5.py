@@ -5,7 +5,33 @@ import os
 import re
 from pathlib import Path
 import subprocess
+from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
+
+
+def check_public_health(domain):
+    request = Request(f'https://{domain}/healthz', headers={
+        'Cache-Control': 'no-cache', 'Accept': 'application/json',
+        'User-Agent': 'CafeDolbeau-Deployment/1.0',
+    })
+    try:
+        with urlopen(request, timeout=10) as response:
+            if response.status != 200 or not response.headers.get('X-Cafe-Release'):
+                raise RuntimeError('Le domaine public ne dessert pas le contrôle D5.')
+    except HTTPError as error:
+        # Ne jamais afficher le corps (page de défi ou données privées).
+        headers = error.headers or {}
+        ray = headers.get('CF-Ray', '')
+        reference = f' CF-Ray={ray}.' if re.fullmatch(r'[A-Fa-f0-9]+-[A-Za-z]{3}', ray) else ''
+        challenge = headers.get('CF-Mitigated', '').lower() == 'challenge'
+        hint = ' Défi Cloudflare détecté.' if challenge else ''
+        if error.code == 403:
+            hint += ' Vérifier les événements de sécurité Cloudflare pour /healthz; origine du refus à confirmer.'
+        raise RuntimeError(f'Contrôle public /healthz refusé : HTTP {error.code}.{reference}{hint} '
+                           'Réouverture interrompue; une réponse 200 reste obligatoire.') from None
+    except URLError:
+        raise RuntimeError('Contrôle public /healthz inaccessible : vérifier DNS, TLS et réseau du runner. '
+                           'Réouverture interrompue.') from None
 
 
 def aws(*args):
@@ -78,13 +104,11 @@ def main():
         if phase not in ('cutover', 'fresh', 'rolling'):
             raise RuntimeError('Une bascule initiale est requise avant rolling.')
         domain = os.environ['PUBLIC_DOMAIN']
-        with urlopen(Request(f'https://{domain}/healthz', headers={'Cache-Control': 'no-cache'}), timeout=10) as response:
-            if response.status != 200 or not response.headers.get('X-Cafe-Release'):
-                raise RuntimeError('Le domaine public ne dessert pas le contrôle D5.')
-            group = previous['target_group_arn']['value']
-            targets = aws('elbv2', 'describe-target-health', '--target-group-arn', group)
-            if sum(t['TargetHealth']['State'] == 'healthy' for t in targets['TargetHealthDescriptions']) != 2:
-                raise RuntimeError('Deux cibles saines sont requises.')
+        check_public_health(domain)
+        group = previous['target_group_arn']['value']
+        targets = aws('elbv2', 'describe-target-health', '--target-group-arn', group)
+        if sum(t['TargetHealth']['State'] == 'healthy' for t in targets['TargetHealthDescriptions']) != 2:
+            raise RuntimeError('Deux cibles saines sont requises.')
         if phase in ('cutover', 'fresh') and os.environ.get('CONFIRM_OPEN') != 'true':
             raise RuntimeError('Confirmer explicitement la réouverture des écritures.')
     print('Précontrôles AWS réussis; la gratuité dépend aussi du compte et des crédits.')

@@ -9,6 +9,24 @@ Le README.MD à premièrement été écrit à la main puis retravailler par le l
 
 ## Devoir 5
 
+### D5 §4 — contrôle public bloqué par Browser Integrity Check — 18 décembre 2026
+
+- **Preuves :** le journal du plan `50414203321`, job `155547952848`, montre
+  dix tests Terraform réussis, puis HTTP 403 du contrôle public en `rolling`
+  avec ouverture demandée. L'équipe transmet l'événement Cloudflare
+  18:58:41 EST, Ray `a6c21df5b9e6dd26` : service Browser Integrity Check,
+  client `Python-urllib/3.12`, méthode GET, chemin `/healthz`. La cause est
+  ainsi confirmée par l'événement, sans l'inférer du seul statut HTTP.
+- **Correction :** les contrôles préalables et finaux envoient le client
+  descriptif `CafeDolbeau-Deployment/1.0` et acceptent JSON, suivant la
+  recommandation officielle Cloudflare. Diagnostic HTTP masquant corps,
+  cookies et détails réseau; statut, Ray ID filtré et défi éventuel conservés.
+  Réponse 200 et contrôle public toujours obligatoires avant ouverture.
+- **Validation :** 145 tests d'infrastructure, 143 réussis et 2 ignorés;
+  20 tests de protection réussis. Aucun changement Terraform ou applicatif.
+  Aucune règle Cloudflare modifiée par l'agent; aucun pipeline relancé, commit
+  ou push effectué. Acceptation du nouveau client et revue humaine à effectuer.
+
 ### D5 §4 — test D4 hérité pendant le plan de bascule — 18 décembre 2026
 
 - **Preuves observées :** HTTPS est créé dans `50410911029`; le plan de

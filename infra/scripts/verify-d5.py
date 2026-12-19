@@ -14,7 +14,10 @@ def check(domain, release, maintenance, origin=None):
         connection._create_connection = lambda address, timeout, source_address=None: socket.create_connection(
             (origin, 443), timeout, source_address)
     try:
-        connection.request('GET', '/healthz', headers={'Cache-Control': 'no-cache'})
+        connection.request('GET', '/healthz', headers={
+            'Cache-Control': 'no-cache', 'Accept': 'application/json',
+            'User-Agent': 'CafeDolbeau-Deployment/1.0',
+        })
         response = connection.getresponse()
         if (response.status != 200 or response.getheader('X-Cafe-Release') != release
                 or response.getheader('X-Cafe-Maintenance') != maintenance
