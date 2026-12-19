@@ -68,6 +68,8 @@ def check_state(mode, previous, state):
         raise RuntimeError('Initialisation neuve réservée à une préparation fresh_prepare terminée.')
     if mode == 'prepare' and phase != 'prepare':
         raise RuntimeError('Retour en préparation refusé après bascule.')
+    if mode == 'recover' and phase != 'rolling':
+        raise RuntimeError('Récupération réservée à une V5 déjà ouverte sur RDS (phase rolling).')
     return phase
 
 
@@ -100,6 +102,13 @@ def main():
                   '--engine-version', version, '--db-instance-class', 'db.t3.micro')
     if not options.get('OrderableDBInstanceOptions'):
         raise RuntimeError('db.t3.micro indisponible pour cette version.')
+    if mode == 'recover':
+        databases = aws('rds', 'describe-db-instances', '--db-instance-identifier',
+                        'cafedolbeau-production')['DBInstances']
+        if (len(databases) != 1 or databases[0]['DBInstanceStatus'] != 'available'
+                or databases[0]['Endpoint']['Address'] != previous['rds_host']['value']
+                or databases[0].get('BackupRetentionPeriod', 0) < 1):
+            raise RuntimeError('Récupération refusée : RDS existant disponible et sauvegardes automatiques requis.')
     if mode == 'rolling':
         if phase not in ('cutover', 'fresh', 'rolling'):
             raise RuntimeError('Une bascule initiale est requise avant rolling.')

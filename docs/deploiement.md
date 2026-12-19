@@ -499,6 +499,48 @@ Contrôler `BackupRetentionPeriod=1`, `PubliclyAccessible=false`,
 `StorageEncrypted=true`, la protection contre la suppression et la présence
 des sauvegardes.
 
+### Tester B8 depuis le terminal
+
+Depuis la racine du dépôt dans VS Code, utiliser Python 3 et AWS CLI v2 avec
+une session valide. La région par défaut est `us-east-2`. Remplacer le compte
+fictif par le numéro attendu. La première commande permet de tester le relevé
+seul. La seconde effectue le parcours complet, y compris un nouveau relevé.
+
+```bash
+python3 infra/scripts/tester-b8.py --compte 123456789012 --verifier
+python3 infra/scripts/tester-b8.py --compte 123456789012
+```
+
+Le [lanceur](../infra/scripts/tester-b8.py) utilise STS, la lecture des
+instances et des sauvegardes RDS, la découverte EC2 et SSM, puis
+`ssm:SendCommand` avec `AWS-RunShellScript` et `ssm:GetCommandInvocation`.
+La création requiert aussi `rds:RestoreDBInstanceToPointInTime` et le droit
+de poser le tag de suivi `CafeB8`. Le mode `--verifier` ne teste pas ces
+droits de création. Aucun déploiement du script sur les EC2 n'est nécessaire.
+
+1. Garder le site en ligne et éviter les écritures durant l'étape 2/5.
+   Le [relevé](../infra/scripts/releve-b8.sh) exécute deux fois `balances`
+   et `evidence-counts.psql` en lecture seule sur une EC2 du projet, autour
+   d'un instant UTC donné par PostgreSQL. Si les empreintes diffèrent, la
+   création est refusée. Ces contrôles ne verrouillent pas la base.
+2. À l'étape 3/5, reprendre les opérations. Le script attend jusqu'à 30 minutes
+   que la fenêtre RDS couvre l'instant. Vérifier compte, région, instant et
+   cible avant de taper `RESTAURER`. La copie est facturable et conservée.
+3. Laisser le terminal ouvert pendant la création puis la comparaison. La
+   version de l'application, les soldes et les comptages doivent afficher
+   `OK`. Ces contrôles ne comparent pas chaque champ de chaque table. Le
+   rapport JSON dans `.deploy/` conserve l'instant, la fenêtre, les empreintes,
+   la durée et le résultat. Aucun CSV client n'est rapatrié.
+4. Après interruption, relancer la même commande dans le même clone. Le
+   lanceur reprend une copie associée au reçu local ou affiche le résultat
+   déjà enregistré. Une demande sans cible visible ou une cible sans reçu
+   exige de vérifier son état avant tout nouvel essai. Pour un autre test,
+   utiliser un nom inédit comme `--cible cafedolbeau-restore-preuve-2`.
+
+La production reste sur sa base. Après vérification, appliquer la procédure
+de conservation des preuves et de validation du retrait de la copie décrite
+à la fin de [Comparer les données](#comparer-les-données).
+
 ### Restaurer dans une instance privée
 
 Après un transfert du D4, reprendre l’instant de `restore-time.txt` enregistré
@@ -507,21 +549,50 @@ couvre cet instant et agir avant expiration de la rétention. Une installation
 `fresh` ne génère pas ce reçu. Dans ce cas, prévoir un instant de référence
 avec des comptages et soldes relevés durant une pause des écritures.
 
-Depuis le poste autorisé, vérifier le compte, la région, l’identifiant source
-et le groupe de sécurité RDS. Remplacer l’instant et le groupe ci-dessous,
-puis réserver un identifiant distinct et disponible pour la copie.
+Depuis un poste autorisé avec AWS CLI configuré, relever le numéro du compte,
+la région et un instant UTC compris dans la fenêtre de restauration. Choisir
+un identifiant distinct et disponible pour la copie, puis lancer :
 
 ```bash
-aws rds restore-db-instance-to-point-in-time \
-  --source-db-instance-identifier cafedolbeau-production \
-  --target-db-instance-identifier cafedolbeau-restore-preuve \
-  --restore-time 'INSTANT_UTC_VERIFIE' \
-  --db-instance-class db.t3.micro \
-  --db-subnet-group-name cafedolbeau \
-  --vpc-security-group-ids sg-GROUPE_RDS \
-  --no-publicly-accessible --no-multi-az --deletion-protection
-aws rds wait db-instance-available --db-instance-identifier cafedolbeau-restore-preuve
+python3 infra/scripts/restaurer-rds.py \
+  --compte NUMERO_DU_COMPTE --region us-east-2 \
+  --cible cafedolbeau-restore-preuve --instant 2026-12-19T15:30:00Z
 ```
+
+Remplacer le compte, la région et l'instant par les valeurs vérifiées. Le script
+contrôle la source, les sauvegardes et la fenêtre disponible, affiche les détails
+et demande de taper `RESTAURER`. Il crée une instance privée et protégée, attend
+son état `available`, puis vérifie son réseau et son chiffrement. La création
+peut entraîner des frais. Si la commande est interrompue ou si son résultat est
+incertain, consulter l'état de la cible dans AWS avant toute nouvelle demande.
+Il ne compare pas automatiquement les données et ne bascule pas l'application
+vers la copie : ces étapes restent à réaliser séparément.
+
+### Restaurer après suppression de la source RDS
+
+Avant une suppression, relever le `DbiResourceId` et le groupe de sécurité de
+la base depuis la console RDS. La procédure exige une sauvegarde automatique
+conservée après suppression, un instant encore dans sa fenêtre, ainsi que le
+sous-réseau et le groupe de sécurité d'origine. Les sauvegardes conservées
+finissent par expirer; un instantané final est distinct et doit être conservé.
+La suppression volontaire de production exige la validation du périmètre et
+de la procédure de sauvegarde/restauration par l'équipe, selon AGENTS.md.
+
+Une fois la source supprimée et la sauvegarde confirmée dans AWS, lancer :
+
+```bash
+python3 infra/scripts/restaurer-rds.py \
+  --compte NUMERO_DU_COMPTE --region us-east-2 \
+  --source-supprimee DBI_RESOURCE_ID --groupe-rds sg-GROUPE_RDS \
+  --cible cafedolbeau-restore-preuve --instant 2026-12-19T15:30:00Z
+```
+
+Remplacer toutes les valeurs d'exemple. Le script crée une nouvelle base privée
+distincte, sans effacer de données, et vérifie ses protections. Comparer ensuite
+ses données à une référence du même instant. La restauration ne remet pas à
+elle seule le site en service : la bascule de l'application et la réconciliation
+avec Terraform restent à préparer et à valider. Ne pas relancer Terraform en
+supposant que la nouvelle instance est déjà gérée par l'ancien état.
 
 ### Comparer les données
 
@@ -627,6 +698,41 @@ l’annulation et le rapport par rôle. Montrer ensuite les deux cibles, garder
 une session ouverte, arrêter une instance, actualiser la caisse et consulter
 une fiche. Montrer le rétablissement de la cible et les preuves de transfert
 et de restauration sans données sensibles.
+
+## Récupérer une ou deux EC2 supprimées
+
+Une fois le mode de récupération publié sur `main`, depuis le clone :
+
+```bash
+python3 infra/scripts/deployer.py --mode recover --ref SHA_DEPLOYE
+```
+
+Remplacer `SHA_DEPLOYE` par le SHA complet de la version en service avant la
+panne, indiqué dans le dernier résumé de déploiement réussi. Le mode conserve
+la base RDS existante et ses sauvegardes. Il exige une V5 déjà ouverte en phase
+`rolling`, les mêmes secrets GitHub et un runner disponible hors des EC2 perdues.
+
+1. Le pipeline vérifie RDS et prépare le plan avec actualisation des ressources.
+2. Relire le plan affiché, puis confirmer avec Entrée. Seules les créations
+   des EC2 manquantes sont acceptées; toute modification de RDS ou d'une autre
+   ressource interrompt le parcours. Les protections existantes restent actives.
+3. Terraform recrée les serveurs manquants. Le coordinateur attend cloud-init,
+   Docker et SSM, puis installe les images et la configuration communes.
+4. Avant activation, il vérifie la version de l'éventuelle EC2 saine et le
+   dernier SHA migré dans RDS. Il ne lance aucune migration ni restauration SQL.
+5. Il active les cibles manquantes successivement, attend leur santé dans
+   l'ALB puis vérifie le site public en HTTPS. Le serveur déjà sain reste actif.
+
+Si les deux EC2 ont disparu, le site est indisponible jusqu'au retour de la
+première cible. Si le parcours est interrompu, relancer le lanceur sans options
+pour suivre l'exécution enregistrée; ne pas lancer un second déploiement en parallèle.
+Une application échouée doit être diagnostiquée avant de demander un nouveau plan.
+
+Ce parcours récupère des EC2 déjà perdues; il ne les supprime pas. Un essai de
+suppression volontaire exige d'abord la validation du périmètre et de la
+procédure de sauvegarde/restauration prévue par AGENTS.md. Ne supprimer ni RDS,
+ni l'état Terraform, ni les sauvegardes pour tester cette reprise. Les anciens
+fichiers locaux EC2 ne sont pas récupérés. Voir l'[ADR-0034](adr/0034-RECUPERATION_EC2.md).
 
 ## Après la correction
 

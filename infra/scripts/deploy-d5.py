@@ -67,7 +67,7 @@ def healthy(group):
 
 def deploy(outputs, release, mode, run_remote=remote, call=aws, wait=wait_target, get_healthy=healthy,
            transfer_only=False, resume=False):
-    if mode not in ('cutover', 'rolling', 'fresh') or (mode != 'cutover' and (transfer_only or resume)):
+    if mode not in ('cutover', 'rolling', 'fresh', 'recover') or (mode != 'cutover' and (transfer_only or resume)):
         raise ValueError('Mode de déploiement ou reprise invalide.')
     instances = outputs['instance_ids']
     group = outputs['target_group_arn']
@@ -75,6 +75,15 @@ def deploy(outputs, release, mode, run_remote=remote, call=aws, wait=wait_target
         raise ValueError('Deux instances distinctes sont requises.')
     if mode == 'rolling' and not set(instances) <= get_healthy(group):
         raise RuntimeError('Le déploiement courant exige deux cibles saines au départ.')
+    if mode == 'recover':
+        # Les serveurs encore sains continuent de servir sans drainage.
+        survivors = set(instances) & get_healthy(group)
+        sha = release.split('-')[0]
+        for instance in instances:
+            if instance in survivors:
+                run_remote(instance, 'test "$(cat /opt/cafedolbeau/d5/current/version.txt)" = '
+                           + shlex.quote(sha))
+        instances = [instance for instance in instances if instance not in survivors]
     source = f"s3://{outputs['artifact_bucket']}/releases/d5/{release}/"
     folder = f'/opt/cafedolbeau/d5/releases/{release}'
     for instance in instances:
@@ -96,7 +105,16 @@ def deploy(outputs, release, mode, run_remote=remote, call=aws, wait=wait_target
         run_remote(instances[0], f'cd {shlex.quote(folder)}\ntest -s cutover-verified.txt')
     if mode == 'fresh':
         run_remote(instances[0], f'cd {shlex.quote(folder)}\nbash deploy-d5.sh require-empty')
-    run_remote(instances[0], f'cd {shlex.quote(folder)}\nbash deploy-d5.sh migrate')
+    if mode == 'recover' and instances:
+        query = ("SELECT name FROM django_migrations WHERE app = 'd5_deployment' "
+                 "ORDER BY applied DESC, id DESC LIMIT 1")
+        run_remote(instances[0], f'cd {shlex.quote(folder)}\n'
+                   'test "$(docker compose --project-name cafedolbeau_d5 '
+                   '--env-file "$PWD/runtime.conf" -f "$PWD/compose.yaml" '
+                   'run --rm --no-deps -T dbtools psql -XAt -v ON_ERROR_STOP=1 '
+                   f'-c {shlex.quote(query)})" = {shlex.quote(sha)}')
+    if mode != 'recover':
+        run_remote(instances[0], f'cd {shlex.quote(folder)}\nbash deploy-d5.sh migrate')
     if mode == 'cutover':
         run_remote(instances[0], f'cd {shlex.quote(folder)}\nbash deploy-d5.sh verify-cutover')
     for instance in instances:
@@ -109,13 +127,13 @@ def deploy(outputs, release, mode, run_remote=remote, call=aws, wait=wait_target
         run_remote(instance, f'cd {shlex.quote(folder)}\nbash deploy-d5.sh activate')
         call('elbv2', 'register-targets', '--target-group-arn', group, '--targets', target(instance))
         wait(group, instance, 'target-in-service')
-    if not set(instances) <= get_healthy(group):
+    if not set(outputs['instance_ids']) <= get_healthy(group):
         raise RuntimeError('Les deux cibles ne sont pas saines en fin de déploiement.')
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('--mode', choices=('cutover', 'rolling', 'fresh'), required=True)
+    parser.add_argument('--mode', choices=('cutover', 'rolling', 'fresh', 'recover'), required=True)
     parser.add_argument('--transfer-only', action='store_true')
     parser.add_argument('--resume-release', default=os.environ.get('RESUME_RELEASE', ''))
     args = parser.parse_args()

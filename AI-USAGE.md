@@ -24,7 +24,75 @@ Il a aussi mis en forme ce journal à partir de nos échanges.
 
 ### Méthode de travail et protections
 
-**17 décembre 2026.** L’agent nous a proposé de rédiger des consignes, de
+#### Script de restauration RDS — 19 décembre 2026
+
+L'équipe a finalement choisi de tester B8 sans supprimer la production et
+de tout piloter depuis VS Code. L'agent a ajouté [le lanceur B8](infra/scripts/tester-b8.py)
+et [le relevé SSM](infra/scripts/releve-b8.sh), avec attente de la fenêtre RDS,
+confirmation avant création, comparaison et rapport local. Ce parcours
+automatise la comparaison laissée manuelle dans les étapes antérieures.
+
+Les commandes `python3 -m unittest discover -s infra/tests -p test_b8.py -v`
+et `python3 -m unittest discover -s infra/tests -p test_restaurer_rds.py -q`
+ont réussi respectivement 6 et 9 tests avec AWS simulé. Le shell a été exécuté
+avec Docker simulé et vérifié par `bash -n infra/scripts/releve-b8.sh`.
+La suite `python3 -m unittest discover -s infra/tests -v` a exécuté 165 tests
+avec deux ignorés et la même erreur de préparation du certificat TLS expiré.
+Les 20 tests des protections, le contrôle des fichiers protégés, le format
+Terraform et les vérifications du diff ont réussi. La revue humaine et le test
+réel sur AWS restent à faire.
+
+L'équipe précise ensuite que la restauration souhaitée concerne une base
+supprimée. L'agent étend le script à une sauvegarde automatique conservée,
+identifiée par le `DbiResourceId` de la source. La restauration produit une
+base distincte; la bascule applicative et la réconciliation Terraform restent
+à décider et à effectuer. Neuf tests ciblés et les trois tests de protection
+du plan réussissent. La suite infrastructure complète exécute 159 tests,
+avec deux ignorés et la même erreur OpenSSL du test TLS mentionnée ci-dessous.
+La revue humaine et un essai réel restent à faire; aucune base n'a été supprimée.
+
+L'équipe demande un script de restauration RDS. L'agent a ajouté
+[`restaurer-rds.py`](infra/scripts/restaurer-rds.py) pour créer une copie
+privée à un instant vérifié, puis contrôler son état et sa configuration. La
+comparaison des soldes et comptages reste manuelle. La bascule de l'application
+et le cas d'une source supprimée ne sont pas automatisés; voir
+[l'ADR-0035](docs/adr/0035-RESTAURATION_RDS.md).
+
+La commande `python3 -m unittest discover -s infra/tests -p test_restaurer_rds.py -v`
+a réussi les six tests ciblés, avec AWS simulé. La suite
+`python3 -m unittest discover -s infra/tests -v` a exécuté 156 tests, avec deux
+ignorés et une erreur dans la préparation du test TLS existant : la commande
+OpenSSL de certificat expiré refuse `-days -1`. Les 20 tests de protections,
+le contrôle des fichiers protégés et `terraform fmt -check -recursive infra`
+ont réussi. Aucune ressource AWS n'a été créée; l'essai réel et la revue
+humaine du diff restent à faire.
+
+#### Ajout de la récupération EC2 — 19 décembre 2026
+
+L'équipe demande de pouvoir relancer le service après la suppression d'une
+ou des deux EC2. L'agent ajoute le mode `recover` au lanceur et au workflow,
+avec la version déjà déployée indiquée explicitement. Le plan conserve les
+protections existantes et un contrôle supplémentaire limite les changements
+aux créations des EC2 manquantes. La base RDS reste en place, sans migration
+ni transfert SQL. Le serveur encore sain continue de servir. Le besoin et
+l'implémentation à revoir sont consignés dans l'[ADR-0034](docs/adr/0034-RECUPERATION_EC2.md).
+
+L'agent a exécuté `python3 -m unittest discover -s infra/tests -p
+test_ec2_recovery.py -v` : les 12 tests de récupération réussissent. Le premier
+passage de `python3 -m unittest discover -s infra/tests -v`, avant les trois
+derniers tests ajoutés, a exécuté 147 tests avec deux tests ignorés et une
+erreur dans la préparation de `TLSCertificateTests` : OpenSSL refuse
+`x509 -days -1` pour le certificat expiré fictif. Aucun test TLS n'a été
+modifié pour masquer ce problème.
+
+Les 20 tests des protections, le contrôle des fichiers protégés,
+`terraform fmt -check -recursive infra`, `git diff --check` et
+`git diff --cached --check` ont réussi. Aucun déploiement, aucune suppression
+EC2 et aucune lecture de fichier d'environnement privé n'ont été effectués.
+La revue humaine du diff, la publication sur main et l'essai réel de reprise
+restent à effectuer; aucune approbation humaine du code n'est attestée ici.
+
+**17 décembre 2026.** L'agent nous a proposé de rédiger des consignes, de
 tenir un journal ou de combiner les deux avec des contrôles automatisés.
 Nous avons retenu la troisième option et décidé de relire le prochain
 changement de l’application, celui des promotions.

@@ -282,7 +282,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--ref', help='Version distante (défaut : main); figée en SHA pour tout le parcours.')
     parser.add_argument('--repo', help='Dépôt explicite; sinon dépôt du clone sélectionné par GitHub CLI.')
-    parser.add_argument('--mode', choices=('initial', 'fresh', 'rolling'), help='initial : transfert D4; fresh : sans D4; rolling : mise à jour.')
+    parser.add_argument('--mode', choices=('initial', 'fresh', 'rolling', 'recover'), help='initial : transfert D4; fresh : sans D4; rolling : mise à jour; recover : recréer les EC2 manquantes.')
     recovery = parser.add_mutually_exclusive_group()
     recovery.add_argument('--replan-prepare', action='store_true',
                         help='Après application de préparation en échec : archiver le suivi et demander un nouveau plan.')
@@ -313,16 +313,18 @@ def main(argv=None):
     if state and (state['step'] != 'done' or state.get('run') or state.get('dispatching') or state.get('plan_run')):
         if args.mode or (args.ref and not (args.replan_prepare or args.retry_plan)):
             raise ValueError('Parcours en cours : relancer sans --mode ni --ref pour suivre la même version.')
-        if state.get('kind') == 'rolling':
-            run_stage(state, 'rolling')
+        if state.get('kind') in ('rolling', 'recover'):
+            run_stage(state, state['kind'])
             save(state)
         else:
             initial(state)
         return 0
     check_remote_workflow(repository)
     mode = args.mode or ('rolling' if state else input('Transfert D4 (initial), installation sans D4 (fresh) ou mise à jour (rolling) : ').strip())
-    if mode not in ('initial', 'fresh', 'rolling'):
-        raise ValueError('Choisir initial, fresh ou rolling.')
+    if mode not in ('initial', 'fresh', 'rolling', 'recover'):
+        raise ValueError('Choisir initial, fresh, rolling ou recover.')
+    if mode == 'recover' and not re.fullmatch(r'[a-f0-9]{40}', args.ref or ''):
+        raise ValueError('La récupération exige --ref avec le SHA de la version déjà déployée, sans mise à jour du schéma.')
     if mode in ('initial', 'fresh') and state:
         raise ValueError('Installation déjà terminée dans ce clone; utiliser rolling.')
     sha = json.loads(command('gh', 'api', f'repos/{repository}/commits/{quote(args.ref or "main", safe="")}'))['sha']
@@ -337,7 +339,7 @@ def main(argv=None):
     if mode in ('initial', 'fresh'):
         initial(state)
     else:
-        run_stage(state, 'rolling')
+        run_stage(state, mode)
         save(state)
     return 0
 

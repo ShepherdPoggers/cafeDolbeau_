@@ -15,7 +15,7 @@ on:
       mode:
         description: D4 (prepare/cutover), installation neuve (fresh_prepare/fresh) ou mise à jour (rolling)
         type: choice
-        options: [prepare, cutover, rolling, fresh_prepare, fresh]
+        options: [prepare, cutover, rolling, fresh_prepare, fresh, recover]
         default: prepare
       apply:
         description: Appliquer un plan sauvegardé déjà relu (ID et empreinte obligatoires)
@@ -44,13 +44,14 @@ concurrency:
   cancel-in-progress: false
 env:
   TF_IN_AUTOMATION: 'true'
-  TF_VAR_deployment_phase: ${{ inputs.mode }}
+  TF_VAR_deployment_phase: ${{ inputs.mode == 'recover' && 'rolling' || inputs.mode }}
   DEPLOY_MODE: ${{ inputs.mode }}
   CONFIRM_OPEN: ${{ inputs.confirm_open }}
   RESUME_RELEASE: ${{ inputs.resume_release }}
   PLAN_RUN_ID: ${{ inputs.plan_run_id }}
   APPROVED_DIGEST: ${{ inputs.approved_digest }}
   REVIEW_REF: ${{ inputs.ref }}
+  D5_SCRIPTS: ${{ inputs.mode == 'recover' && '.recovery-tooling/infra/scripts' || 'infra/scripts' }}
 jobs:
   plan:
     if: ${{ !inputs.apply }}
@@ -70,6 +71,13 @@ jobs:
           persist-credentials: false
       - id: version
         run: echo "sha=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
+      - uses: actions/checkout@v4
+        if: inputs.mode == 'recover'
+        with:
+          ref: ${{ github.sha }}
+          path: .recovery-tooling
+          sparse-checkout: infra/scripts
+          persist-credentials: false
       - name: Charger la configuration production existante
         env:
           D5_CONFIG_JSON: ${{ toJSON(vars) }}
@@ -102,7 +110,7 @@ jobs:
           terraform -chdir=infra/app output -json > .deploy/before.json
           terraform -chdir=infra/app show -json > .deploy/state-before.json
           chmod 0600 .deploy/state-before.json
-          python3 infra/scripts/preflight-d5.py
+          python3 "$D5_SCRIPTS/preflight-d5.py"
       - name: Sauvegarder et contrôler le plan à revoir
         env:
           TF_VAR_rds_password: ${{ secrets.POSTGRES_PASSWORD }}
@@ -110,6 +118,7 @@ jobs:
           terraform -chdir=infra/app plan -input=false -lock-timeout=5m -out=../../.deploy/d5.tfplan
           terraform -chdir=infra/app show -json ../../.deploy/d5.tfplan > .deploy/plan.json
           python3 infra/scripts/check-plan.py "$DEPLOY_MODE" < .deploy/plan.json
+          if [ "$DEPLOY_MODE" = recover ]; then python3 "$D5_SCRIPTS/check-recovery-plan.py" < .deploy/plan.json; fi
           python3 infra/scripts/validate-policies.py .deploy/plan.json
           terraform -chdir=infra/app show -no-color ../../.deploy/d5.tfplan > .deploy/plan.txt
           cat .deploy/plan.txt >> "$GITHUB_STEP_SUMMARY"
@@ -184,6 +193,13 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           D5_CONFIG_JSON: ${{ toJSON(vars) }}
         run: python3 infra/scripts/check-review-gate.py verify
+      - uses: actions/checkout@v4
+        if: inputs.mode == 'recover'
+        with:
+          ref: ${{ github.sha }}
+          path: .recovery-tooling
+          sparse-checkout: infra/scripts
+          persist-credentials: false
       - uses: hashicorp/setup-terraform@v3
         with:
           terraform_version: 1.11.4
@@ -200,9 +216,10 @@ jobs:
           terraform -chdir=infra/app output -json > .deploy/before.json
           terraform -chdir=infra/app show -json > .deploy/state-before.json
           chmod 0600 .deploy/state-before.json
-          python3 infra/scripts/preflight-d5.py
+          python3 "$D5_SCRIPTS/preflight-d5.py"
           terraform -chdir=infra/app show -json ../../.deploy/d5.tfplan > .deploy/plan.json
           python3 infra/scripts/check-plan.py "$DEPLOY_MODE" < .deploy/plan.json
+          if [ "$DEPLOY_MODE" = recover ]; then python3 "$D5_SCRIPTS/check-recovery-plan.py" < .deploy/plan.json; fi
           python3 infra/scripts/validate-policies.py .deploy/plan.json
       - name: Préparer les images et la configuration communes
         if: inputs.mode != 'prepare' && inputs.mode != 'fresh_prepare' && inputs.resume_release == ''
@@ -239,7 +256,7 @@ jobs:
           terraform -chdir=infra/app output -json > .deploy/outputs.json
       - name: Déployer successivement les deux instances
         if: inputs.mode != 'prepare' && inputs.mode != 'fresh_prepare'
-        run: python3 infra/scripts/deploy-d5.py --mode "$DEPLOY_MODE"
+        run: python3 "$D5_SCRIPTS/deploy-d5.py" --mode "$DEPLOY_MODE"
       - name: Vérifier HTTPS, la version et le cache
         if: inputs.mode != 'prepare' && inputs.mode != 'fresh_prepare'
         run: python3 infra/scripts/verify-d5.py

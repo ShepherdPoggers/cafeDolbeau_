@@ -99,7 +99,7 @@ def main(argv=None):
     parser.add_argument('--lancer', action='store_true',
                         help='Déclencher un nouveau déploiement puis suivre cette exécution.')
     parser.add_argument('--ref', help='Branche, tag ou SHA à déployer avec --lancer (défaut : main).')
-    parser.add_argument('--mode', choices=('prepare', 'cutover', 'rolling', 'fresh_prepare', 'fresh'))
+    parser.add_argument('--mode', choices=('prepare', 'cutover', 'rolling', 'fresh_prepare', 'fresh', 'recover'))
     parser.add_argument('--apply', action='store_true', help='Application après revue humaine du plan.')
     parser.add_argument('--plan-run-id', type=int, help='Exécution réussie du plan relu.')
     parser.add_argument('--approved-digest', help='Empreinte review.json du paquet relu.')
