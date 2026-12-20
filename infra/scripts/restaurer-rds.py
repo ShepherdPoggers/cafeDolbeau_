@@ -158,10 +158,13 @@ def main(argv=None):
     return 0
 
 
+def format_restore_time(instant):
+    """Conserver les fractions de seconde du reçu PostgreSQL dans la commande AWS."""
+    return instant.isoformat().replace('+00:00', 'Z')
+
+
 def confirm(args, instant, subnet, groups):
-    restore_time = instant.strftime('%Y-%m-%dT%H:%M:%SZ')
-    if instant.microsecond:
-        raise ValueError('Utiliser un instant UTC précis à la seconde.')
+    restore_time = format_restore_time(instant)
     print(f'Compte : {args.compte} | Région : {args.region}\nSource : {SOURCE} | Copie : {args.cible}\n'
           f'Instant UTC : {restore_time}\nSous-réseau : {subnet} | Groupes : {", ".join(groups)}\n'
           'Une nouvelle instance RDS sera facturée. Les écritures après cet instant ne seront pas dans la copie.',
@@ -176,7 +179,7 @@ def create_copy(args, instant, subnet, groups, instance_class, deleted_id=None, 
     tags = ['--tags', f'Key=CafeB8,Value={receipt}'] if receipt else []
     aws(args.region, 'rds', 'restore-db-instance-to-point-in-time', *source_option,
         '--target-db-instance-identifier', args.cible,
-        '--restore-time', instant.strftime('%Y-%m-%dT%H:%M:%SZ'), '--db-instance-class', instance_class,
+        '--restore-time', format_restore_time(instant), '--db-instance-class', instance_class,
         '--db-subnet-group-name', subnet, '--vpc-security-group-ids', *groups,
         '--no-publicly-accessible', '--no-multi-az', '--deletion-protection', '--backup-retention-period', '1', *tags)
     print(f'Création demandée : {args.cible}. En cas d’interruption, vérifier cette cible dans AWS; '

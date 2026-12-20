@@ -177,26 +177,11 @@ for module in infra/bootstrap infra/app; do
 done
 ```
 
-## Tester la restauration RDS depuis VS Code
-
-Dans le terminal intégré à la racine du dépôt, avec Python 3 et AWS CLI v2
-connecté au compte prévu, remplacer `NUMERO_DU_COMPTE` par les 12 chiffres.
-
-```bash
-python3 infra/scripts/tester-b8.py --compte NUMERO_DU_COMPTE
-```
-
-Le [test B8](docs/deploiement.md#tester-b8-depuis-le-terminal) relève les
-soldes et les comptages via SSM, attend la sauvegarde puis demande de taper
-`RESTAURER` pour créer la copie privée facturable. Il compare les résultats
-et enregistre un rapport dans `.deploy/`. Ajouter `--verifier` pour tester
-uniquement les accès en lecture et le relevé.
-
 ## Documentation
 
 - [Déploiement V5, budget, procédures et preuves](docs/deploiement.md)
-- [Récupération d'une ou deux EC2 supprimées](docs/deploiement.md#récupérer-une-ou-deux-ec2-supprimées)
-- [Restauration d'une copie RDS](docs/deploiement.md#sauvegardes-et-restauration)
+- [Récupération d’une ou deux EC2](docs/deploiement.md#récupérer-les-ec2-supprimées)
+- [Restauration RDS et vérification des soldes (B8)](docs/deploiement.md#sauvegardes-et-restauration)
 - Rétrospectives [V1](docs/retrospection-V1.md), [V2](docs/retrospection-V2.md) et [V4](docs/retrospection-V4.md)
 - [Conception et règle de calcul](docs/conception.md#programme-de-fidélité)
 - [Décisions d’architecture](docs/adr/)

@@ -1,4 +1,5 @@
 import importlib.util
+from io import StringIO
 from pathlib import Path
 import unittest
 from unittest.mock import patch
@@ -49,6 +50,26 @@ class RestoreTests(unittest.TestCase):
                      '--no-multi-az', '--deletion-protection', 'cafe-restore'):
             self.assertIn(item, command)
         self.assertFalse(any('delete-db-instance' in e or 'modify-db-instance' in e for e in self.events))
+
+    def test_postgres_receipt_preserves_microseconds_at_confirmation_and_creation(self):
+        args = ARGS[:-1] + ['2026-12-19 15:30:00.123456+00']
+        expected = '2026-12-19T15:30:00.123456Z'
+        with patch.object(restore, 'aws', side_effect=self.aws), patch('sys.stdout', new_callable=StringIO) as output, \
+                patch('builtins.input', return_value='RESTAURER'):
+            self.assertEqual(restore.main(args), 0)
+        self.assertIn(f'Instant UTC : {expected}', output.getvalue())
+        command, = [event for event in self.events if 'restore-db-instance-to-point-in-time' in event]
+        self.assertEqual(command[command.index('--restore-time') + 1], expected)
+
+    def test_fractional_window_excludes_latest_instant_before_confirmation(self):
+        window = {'EarliestTime': '2026-12-19T15:30:00.123455Z', 'LatestTime': '2026-12-19T15:30:00.123457Z'}
+        with patch.dict(BACKUP, RestoreWindow=window), patch.object(restore, 'aws', side_effect=self.aws), \
+                patch('builtins.input') as prompt:
+            for instant in ('2026-12-19T15:30:00.123454Z', window['LatestTime']):
+                with self.subTest(instant=instant), self.assertRaisesRegex(ValueError, 'hors fenêtre'):
+                    restore.main(ARGS[:-1] + [instant])
+        prompt.assert_not_called()
+        self.assertFalse(any('restore-db-instance-to-point-in-time' in e for e in self.events))
 
     def test_account_mismatch_or_refusal_never_restores(self):
         for account, answer in [('999999999999', 'RESTAURER'), ('123456789012', 'non')]:
